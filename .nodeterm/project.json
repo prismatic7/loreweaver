@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "rev": 3,
-  "savedAt": "2026-10-23T20:35:46.037Z",
+  "rev": 5,
+  "savedAt": "2026-10-23T20:38:38.863Z",
   "id": "project-vypo1x",
   "name": "loreweaver",
   "color": "#ff9f0a",
@@ -15,8 +15,8 @@
       "id": "term-mvlfj0oh-dd4d3c86",
       "kind": "terminal",
       "position": {
-        "x": 40,
-        "y": 40
+        "x": 96,
+        "y": 96
       },
       "size": {
         "width": 624,
@@ -30,6 +30,40 @@
       "collapsed": false,
       "cwd": ".",
       "agentId": "antigravity"
+    },
+    {
+      "id": "term-mvlfmzgt-8fbe5c27",
+      "kind": "terminal",
+      "position": {
+        "x": 96,
+        "y": 640
+      },
+      "size": {
+        "width": 624,
+        "height": 432
+      },
+      "title": "Terminal 2",
+      "color": "#32d74b",
+      "group": null,
+      "tags": [],
+      "cwd": "."
+    },
+    {
+      "id": "group-243ab477-2c006a80",
+      "kind": "group",
+      "position": {
+        "x": 48,
+        "y": 48
+      },
+      "size": {
+        "width": 760,
+        "height": 1030
+      },
+      "title": "loreweaver",
+      "titleAuto": true,
+      "color": "#6ac4dc",
+      "group": null,
+      "collapsed": false
     }
   ],
   "bridges": [],
