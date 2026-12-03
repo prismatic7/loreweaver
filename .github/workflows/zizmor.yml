@@ -24,9 +24,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Run zizmor
-        uses: zizmorcore/zizmor-action@v0.8.1
+        uses: zizmorcore/zizmor-action@v0.9.2
         with:
           advanced-security: false
           # Only this repo's own workflows. Vendored upstream trees that ship
           # composite actions (e.g. JUCE/) are not ours to police.
           inputs: .github/workflows
+          # Gate on high; lower severities still print in the run log. Without
+          # this the job reds on a single style warning and gets muted.
+          min-severity: high
