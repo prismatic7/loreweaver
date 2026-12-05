@@ -9,6 +9,8 @@ import {
   ProvenanceType,
   SourceEntry,
 } from "../types";
+import { Relation, parseRelations } from "../utils/relations";
+import RelationInspector, { SelectedEdge } from "./RelationInspector";
 
 /**
  * EntityGraphView
@@ -32,6 +34,7 @@ interface GraphEdge {
   from: string;
   to: string;
   label: string;
+  relation: Relation;
 }
 
 interface EntityGraphViewProps {
@@ -216,6 +219,7 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+  const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
 
@@ -278,6 +282,9 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
       return entityTypeIds.has(type);
     });
 
+    const noteById = new Map<string, CampaignNote>();
+    notes.forEach((note) => noteById.set(note.id, note));
+
     const nodeMap = new Map<string, GraphNode>();
     entityNotes.forEach((note) => {
       const type = String(note.frontmatter?.type || "npc").toLowerCase();
@@ -294,11 +301,11 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
     // Build edges from wiki-links and frontmatter relationships.
     const edgeSet = new Set<string>();
     const edgeList: GraphEdge[] = [];
-    const addEdge = (fromId: string, toId: string, label: string) => {
-      const key = [fromId, toId, label].join("|");
+    const addEdge = (fromId: string, toId: string, label: string, relation: Relation) => {
+      const key = [fromId, toId, label, relation.status].join("|");
       if (edgeSet.has(key)) return;
       edgeSet.add(key);
-      edgeList.push({ from: fromId, to: toId, label });
+      edgeList.push({ from: fromId, to: toId, label, relation });
     };
 
     entityNotes.forEach((note) => {
@@ -311,13 +318,38 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
               normalize(target),
         );
         if (targetNote && targetNote.id !== note.id && nodeMap.has(targetNote.id)) {
-          addEdge(note.id, targetNote.id, "references");
+          addEdge(note.id, targetNote.id, "references", {
+            target: targetNote.title,
+            meaning: "",
+            strength: 1,
+            status: "current",
+          });
         }
       });
 
-      // Frontmatter relationships (string values pointing at other entities)
+      // Typed frontmatter relations
+      const relations = parseRelations(note.frontmatter);
+      relations.forEach((relation) => {
+        const targetNote = notes.find(
+          (n) =>
+            n.id === relation.target ||
+            normalize(n.title) === normalize(relation.target) ||
+            normalize(n.path.split("/").pop()?.replace(/\.md$/, "") || "") ===
+              normalize(relation.target),
+        );
+        if (targetNote && targetNote.id !== note.id && nodeMap.has(targetNote.id)) {
+          addEdge(
+            note.id,
+            targetNote.id,
+            relation.meaning || relation.target,
+            relation,
+          );
+        }
+      });
+
+      // Legacy frontmatter relationships (string values pointing at other entities)
       Object.entries(note.frontmatter || {}).forEach(([key, value]) => {
-        if (["type", "tags", "aliases", "canvaspath", "layout"].includes(key.toLowerCase())) {
+        if (["type", "tags", "aliases", "canvaspath", "layout", "relations"].includes(key.toLowerCase())) {
           return;
         }
         const targets = Array.isArray(value) ? value : [value];
@@ -325,7 +357,12 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
           if (typeof v !== "string" || !v.trim()) return;
           const targetNote = notes.find((n) => normalize(n.title) === normalize(v));
           if (targetNote && targetNote.id !== note.id && nodeMap.has(targetNote.id)) {
-            addEdge(note.id, targetNote.id, key);
+            addEdge(note.id, targetNote.id, key, {
+              target: targetNote.title,
+              meaning: "",
+              strength: 1,
+              status: "current",
+            });
           }
         });
       });
@@ -362,7 +399,12 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
         });
         sourceNodeIds.add(sourceNodeId);
       }
-      addEdge(note.id, sourceNodeId, "source");
+      addEdge(note.id, sourceNodeId, "source", {
+        target: source.title || source.url || source.id,
+        meaning: "",
+        strength: 1,
+        status: "current",
+      });
     });
 
     // Force-directed layout on entity nodes only (sources are pinned after).
@@ -397,7 +439,7 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
 
     const finalNodes = [...laidOut, ...sourceNodes];
 
-    return { nodes: finalNodes, edges: edgeList };
+    return { nodes: finalNodes, edges: edgeList, noteById };
   }, [notes, sources, filter, entityTypeIds]);
 
   const fitToView = useCallback(() => {
@@ -505,6 +547,22 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
     setIsPanning(false);
   };
 
+  const handleEdgeClick = (edge: GraphEdge) => {
+    setSelectedEdge((prev) => {
+      if (prev && prev.from.id === edge.from && prev.to.id === edge.to) {
+        return null;
+      }
+      const fromNote = notes.find((n) => n.id === edge.from);
+      const toNote = notes.find((n) => n.id === edge.to);
+      if (!fromNote || !toNote) return prev;
+      return { from: fromNote, to: toNote, relation: edge.relation };
+    });
+  };
+
+  const handleCloseInspector = () => {
+    setSelectedEdge(null);
+  };
+
   if (nodes.length === 0) {
     // Provenance filter auto-falls back to "all" so the graph can never be
     // stranded in a dead-end empty state. The notice explains what happened;
@@ -539,244 +597,279 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
     <div
       className="view-container"
       data-od-id="entity-graph-view"
-      style={{ padding: 0, overflow: "hidden", flexDirection: "column" }}
+      style={{ padding: 0, overflow: "hidden", flexDirection: "row" }}
     >
-      <div
-        style={{
-          height: "44px",
-          padding: "0 16px",
-          borderBottom: "1px solid var(--border)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "16px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <Network size={16} style={{ color: "var(--muted)" }} />
-          <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--fg)" }}>
-            Entity &amp; Relationship Graph
-          </span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <div style={{ display: "flex", gap: "4px" }}>
-            {filterOptions.map((opt) => (
-              <button
-                key={opt.value}
-                onClick={() => setFilter(opt.value)}
-                style={{
-                  background: "transparent",
-                  border: "1px solid var(--border)",
-                  borderBottom:
-                    filter === opt.value ? "2px solid var(--accent)" : "1px solid var(--border)",
-                  color:
-                    filter === opt.value ? "var(--fg)" : "var(--muted)",
-                  padding: "4px 10px",
-                  borderRadius: 0,
-                  cursor: "pointer",
-                  fontSize: "11px",
-                  fontWeight: 600,
-                }}
-                data-od-id={`graph-filter-${opt.value}`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 8px" }} />
-          <span style={{ fontSize: "11px", color: "var(--muted)" }}>
-            {nodes.length} nodes · {edges.length} relationships
-          </span>
-          <span style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            className="btn btn-sm"
-            onClick={fitToView}
-            title="Fit Graph to View"
-            data-od-id="graph-fit-btn"
-          >
-            <Maximize2 size={12} />
-          </button>
-        </div>
-      </div>
-      {filterNotice && (
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div
-          data-od-id="graph-filter-notice"
           style={{
+            height: "44px",
+            padding: "0 16px",
+            borderBottom: "1px solid var(--border)",
             display: "flex",
             alignItems: "center",
-            gap: "8px",
-            padding: "6px 16px",
-            fontSize: "11px",
-            color: "var(--fg)",
-            background: "var(--surface)",
-            borderBottom: "1px solid var(--border)",
+            justifyContent: "space-between",
+            gap: "16px",
           }}
         >
-          <span style={{ flex: 1 }}>{filterNotice}</span>
-          <button
-            onClick={() => setFilterNotice(null)}
-            title="Dismiss"
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <Network size={16} style={{ color: "var(--muted)" }} />
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--fg)" }}>
+              Entity &amp; Relationship Graph
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <div style={{ display: "flex", gap: "4px" }}>
+              {filterOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => setFilter(opt.value)}
+                  style={{
+                    background: "transparent",
+                    border: "1px solid var(--border)",
+                    borderBottom:
+                      filter === opt.value ? "2px solid var(--accent)" : "1px solid var(--border)",
+                    color:
+                      filter === opt.value ? "var(--fg)" : "var(--muted)",
+                    padding: "4px 10px",
+                    borderRadius: 0,
+                    cursor: "pointer",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                  }}
+                  data-od-id={`graph-filter-${opt.value}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span style={{ width: 1, height: 20, background: "var(--border)", margin: "0 8px" }} />
+            <span style={{ fontSize: "11px", color: "var(--muted)" }}>
+              {nodes.length} nodes · {edges.length} relationships
+            </span>
+            <span style={{ fontSize: "11px", color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              className="btn btn-sm"
+              onClick={fitToView}
+              title="Fit Graph to View"
+              data-od-id="graph-fit-btn"
+            >
+              <Maximize2 size={12} />
+            </button>
+          </div>
+        </div>
+        {filterNotice && (
+          <div
+            data-od-id="graph-filter-notice"
             style={{
-              display: "inline-flex",
+              display: "flex",
               alignItems: "center",
-              justifyContent: "center",
-              width: 20,
-              height: 20,
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              color: "var(--muted)",
+              gap: "8px",
+              padding: "6px 16px",
+              fontSize: "11px",
+              color: "var(--fg)",
+              background: "var(--surface)",
+              borderBottom: "1px solid var(--border)",
             }}
           >
-            <X size={12} />
-          </button>
-        </div>
-      )}
-      <div
-        ref={containerRef}
-        data-od-id="entity-graph-canvas"
-        style={{ flex: 1, overflow: "hidden", position: "relative", cursor: isPanning ? "grabbing" : "grab" }}
-        onWheel={onWheel}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerLeave={onPointerUp}
-      >
-        <svg
-          width="100%"
-          height="100%"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            transformOrigin: "0 0",
-            fontFamily: "var(--font-body)",
-          }}
+            <span style={{ flex: 1 }}>{filterNotice}</span>
+            <button
+              onClick={() => setFilterNotice(null)}
+              title="Dismiss"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 20,
+                height: 20,
+                background: "transparent",
+                border: "none",
+                cursor: "pointer",
+                color: "var(--muted)",
+              }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+        <div
+          ref={containerRef}
+          data-od-id="entity-graph-canvas"
+          style={{ flex: 1, overflow: "hidden", position: "relative", cursor: isPanning ? "grabbing" : "grab" }}
+          onWheel={onWheel}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerLeave={onPointerUp}
         >
-          {/* Edges */}
-          {edges.map((e, i) => {
-            const from = nodes.find((n) => n.id === e.from);
-            const to = nodes.find((n) => n.id === e.to);
-            if (!from || !to) return null;
-            const isSourceEdge = e.label === "source";
-            const active = isEdgeActive(e);
-            const dimmed = !active;
-            return (
-              <g key={i} opacity={dimmed ? 0.25 : 1}>
-                <line
-                  x1={from.x}
-                  y1={from.y}
-                  x2={to.x}
-                  y2={to.y}
-                  stroke={isSourceEdge ? SOURCE_COLOR : "var(--border)"}
-                  strokeWidth={active ? (isSourceEdge ? 1.5 : 2) : 1}
-                  strokeDasharray={isSourceEdge ? "4 3" : undefined}
-                />
-                <text
-                  x={(from.x + to.x) / 2}
-                  y={(from.y + to.y) / 2 - 6}
-                  fontSize="10"
-                  fontFamily="var(--font-body)"
-                  fill="var(--fg)"
-                  opacity={0.65}
-                  textAnchor="middle"
-                  paintOrder="stroke"
-                  stroke="var(--surface)"
-                  strokeWidth={3}
-                  strokeLinejoin="round"
+          <svg
+            width="100%"
+            height="100%"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: "0 0",
+              fontFamily: "var(--font-body)",
+            }}
+          >
+            {/* Edges */}
+            {edges.map((e, i) => {
+              const fromNode = nodes.find((n) => n.id === e.from);
+              const toNode = nodes.find((n) => n.id === e.to);
+              if (!fromNode || !toNode) return null;
+              const isSourceEdge = e.label === "source";
+              const active = isEdgeActive(e);
+              const dimmed = !active;
+              const relation = e.relation;
+              const edgeWidth = isSourceEdge
+                ? active ? 1.5 : 1
+                : 1 + (relation.strength - 1) * 0.75;
+              const isDashed =
+                !isSourceEdge &&
+                (relation.status === "former" || relation.status === "hidden");
+              const edgeOpacity =
+                !isSourceEdge && relation.status === "hidden" ? 0.6 : 1;
+              const titleParts = [
+                relation.meaning ? `${relation.meaning}` : e.label,
+                relation.status && relation.status !== "current"
+                  ? `status: ${relation.status}`
+                  : null,
+                relation.since ? `since: ${relation.since}` : null,
+                relation.note ? relation.note : null,
+              ].filter(Boolean);
+              const title = titleParts.join(" · ") || "relationship";
+              return (
+                <g
+                  key={i}
+                  opacity={dimmed ? 0.25 : edgeOpacity}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => handleEdgeClick(e)}
+                  onMouseEnter={() => setHoveredId(e.from)}
+                  onMouseLeave={() => setHoveredId(null)}
                 >
-                  {e.label}
-                </text>
-              </g>
-            );
-          })}
+                  <title>{title}</title>
+                  <line
+                    x1={fromNode.x}
+                    y1={fromNode.y}
+                    x2={toNode.x}
+                    y2={toNode.y}
+                    stroke={isSourceEdge ? SOURCE_COLOR : "var(--border)"}
+                    strokeWidth={active ? edgeWidth : 1}
+                    strokeDasharray={isDashed ? "6 4" : isSourceEdge ? "4 3" : undefined}
+                    strokeLinecap="round"
+                  />
+                  <text
+                    x={(fromNode.x + toNode.x) / 2}
+                    y={(fromNode.y + toNode.y) / 2 - 6}
+                    fontSize="10"
+                    fontFamily="var(--font-body)"
+                    fill="var(--fg)"
+                    opacity={0.65}
+                    textAnchor="middle"
+                    paintOrder="stroke"
+                    stroke="var(--surface)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                  >
+                    {e.label}
+                  </text>
+                </g>
+              );
+            })}
 
-          {/* Nodes */}
-          {nodes.map((n) => {
-            const isSource = n.kind === "source";
-            const color = isSource
-              ? SOURCE_COLOR
-              : typeColors[n.type] || "var(--muted)";
-            const isSelected = selectedId === n.id;
-            const isHovered = hoveredId === n.id;
-            const dimmed = !isAdjacent(n.id);
-            return (
-              <g
-                key={n.id}
-                transform={`translate(${n.x}, ${n.y})`}
-                onClick={() => {
-                  setSelectedId(n.id);
-                  if (!isSource) onOpenNote(n.id);
-                }}
-                onMouseEnter={() => setHoveredId(n.id)}
-                onMouseLeave={() => setHoveredId(null)}
-                style={{ cursor: isSource ? "default" : "pointer" }}
-                opacity={dimmed ? 0.35 : 1}
-              >
-                {isSource ? (
-                  <rect
-                    x={-22}
-                    y={-22}
-                    width={44}
-                    height={44}
-                    rx={0}
-                    fill={color}
-                    stroke={isHovered ? "var(--accent)" : "var(--surface)"}
-                    strokeWidth={isHovered ? 2 : 1.5}
-                  />
-                ) : (
-                  <circle
-                    r={isSelected ? 28 : 24}
-                    fill={color}
-                    stroke={isHovered ? "var(--accent)" : "var(--surface)"}
-                    strokeWidth={isHovered ? 2 : 1.5}
-                  />
-                )}
-                <text
-                  y="4"
-                  fontSize="12"
-                  fontFamily="var(--font-body)"
-                  textAnchor="middle"
-                  fill="#fff"
-                  fontWeight="bold"
+            {/* Nodes */}
+            {nodes.map((n) => {
+              const isSource = n.kind === "source";
+              const color = isSource
+                ? SOURCE_COLOR
+                : typeColors[n.type] || "var(--muted)";
+              const isSelected = selectedId === n.id;
+              const isHovered = hoveredId === n.id;
+              const dimmed = !isAdjacent(n.id);
+              return (
+                <g
+                  key={n.id}
+                  transform={`translate(${n.x}, ${n.y})`}
+                  onClick={() => {
+                    setSelectedId(n.id);
+                    if (!isSource) onOpenNote(n.id);
+                  }}
+                  onMouseEnter={() => setHoveredId(n.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  style={{ cursor: isSource ? "default" : "pointer" }}
+                  opacity={dimmed ? 0.35 : 1}
                 >
-                  {n.label.charAt(0).toUpperCase()}
-                </text>
-                <text
-                  y={isSelected ? 44 : 40}
-                  fontSize="11"
-                  fontFamily="var(--font-body)"
-                  textAnchor="middle"
-                  fill="var(--fg)"
-                  fontWeight={600}
-                  paintOrder="stroke"
-                  stroke="var(--surface)"
-                  strokeWidth={3}
-                  strokeLinejoin="round"
-                >
-                  {n.label}
-                </text>
-                <text
-                  y="52"
-                  fontSize="11"
-                  fontFamily="var(--font-body)"
-                  textAnchor="middle"
-                  fill="var(--muted)"
-                  paintOrder="stroke"
-                  stroke="var(--surface)"
-                  strokeWidth={3}
-                  strokeLinejoin="round"
-                >
-                  {n.type}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+                  {isSource ? (
+                    <rect
+                      x={-22}
+                      y={-22}
+                      width={44}
+                      height={44}
+                      rx={0}
+                      fill={color}
+                      stroke={isHovered ? "var(--accent)" : "var(--surface)"}
+                      strokeWidth={isHovered ? 2 : 1.5}
+                    />
+                  ) : (
+                    <circle
+                      r={isSelected ? 28 : 24}
+                      fill={color}
+                      stroke={isHovered ? "var(--accent)" : "var(--surface)"}
+                      strokeWidth={isHovered ? 2 : 1.5}
+                    />
+                  )}
+                  <text
+                    y="4"
+                    fontSize="12"
+                    fontFamily="var(--font-body)"
+                    textAnchor="middle"
+                    fill="#fff"
+                    fontWeight="bold"
+                  >
+                    {n.label.charAt(0).toUpperCase()}
+                  </text>
+                  <text
+                    y={isSelected ? 44 : 40}
+                    fontSize="11"
+                    fontFamily="var(--font-body)"
+                    textAnchor="middle"
+                    fill="var(--fg)"
+                    fontWeight={600}
+                    paintOrder="stroke"
+                    stroke="var(--surface)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                  >
+                    {n.label}
+                  </text>
+                  <text
+                    y="52"
+                    fontSize="11"
+                    fontFamily="var(--font-body)"
+                    textAnchor="middle"
+                    fill="var(--muted)"
+                    paintOrder="stroke"
+                    stroke="var(--surface)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                  >
+                    {n.type}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
+      <RelationInspector
+        edge={selectedEdge}
+        allNotes={notes}
+        onOpenNote={onOpenNote}
+        onClose={handleCloseInspector}
+      />
     </div>
   );
 };
