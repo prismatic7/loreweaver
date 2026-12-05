@@ -154,6 +154,10 @@ fn parse_canvas_file(path: &Path) -> Result<(String, String, HashMap<String, Val
 /// 3. If AI vector indexing is permitted (`should_ai_index`), generates semantic embeddings via `crate::search::index_note_vectors`.
 /// 4. Compares disk files against SQLite records and purges DB rows for files removed from disk while offline.
 /// 5. Invalidates in-memory search caches.
+///
+/// Revision policy: initial directory sync is a bulk index, not an user edit.
+/// We intentionally do NOT record revisions here; the first in-app save or
+/// watcher event will establish the baseline revision history for each note.
 pub fn sync_entire_directory(vault_path: &Path, conn: &rusqlite::Connection) -> Result<(), String> {
     let mut disk_paths: HashSet<String> = HashSet::new();
 

@@ -1324,6 +1324,30 @@ mod tests {
     }
 
     #[test]
+    fn test_record_revision_frontmatter_hash_is_deterministic() {
+        let conn = init_db(":memory:").expect("Failed to initialize memory DB");
+        let mut frontmatter_a = HashMap::new();
+        frontmatter_a.insert("zzz".to_string(), Value::String("last".to_string()));
+        frontmatter_a.insert("aaa".to_string(), Value::String("first".to_string()));
+        frontmatter_a.insert("mmm".to_string(), Value::String("middle".to_string()));
+
+        let note_id = upsert_note(&conn, "Notes/Deterministic.md", "Title", "Body", &frontmatter_a, None)
+            .expect("Failed to upsert note");
+        record_revision(&conn, &note_id, "Notes/Deterministic.md", "Title", "Body", &frontmatter_a, "save")
+            .expect("record first revision");
+
+        let mut frontmatter_b = HashMap::new();
+        frontmatter_b.insert("aaa".to_string(), Value::String("first".to_string()));
+        frontmatter_b.insert("mmm".to_string(), Value::String("middle".to_string()));
+        frontmatter_b.insert("zzz".to_string(), Value::String("last".to_string()));
+        record_revision(&conn, &note_id, "Notes/Deterministic.md", "Title", "Body", &frontmatter_b, "save")
+            .expect("record second revision with different key order");
+
+        let revisions = list_note_revisions(&conn, &note_id).unwrap();
+        assert_eq!(revisions.len(), 1, "same content with different frontmatter key ordering should dedupe to one revision");
+    }
+
+    #[test]
     fn test_record_revision_basic_and_dedup() {
         let conn = init_db(":memory:").expect("Failed to initialize memory DB");
 
