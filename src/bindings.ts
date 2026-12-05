@@ -191,6 +191,23 @@ export type Finding = {
 	citation: string,
 };
 
+/**  One revision entry for a note, stored in `note_revisions`. */
+export type NoteRevision = {
+	id: string,
+	note_id: string,
+	path: string,
+	title: string,
+	content: string,
+	/**  Serialized JSON of the frontmatter at the time of the revision. */
+	frontmatter_json: string,
+	/**  FNV-1a hash of the revision content used for deduplication. */
+	content_hash: number,
+	/**  What caused the revision: `save`, `watch`, `restore`, etc. */
+	cause: string,
+	/**  Unix seconds when the revision was recorded. */
+	created_at: number,
+};
+
 /**  A single note-type registry entry declared by a world's manifest. */
 export type NoteType = {
 	id: string,

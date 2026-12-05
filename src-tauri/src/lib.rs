@@ -405,6 +405,16 @@ async fn save_note(state: State<'_, AppState>, note: CampaignNote) -> Result<(),
             &note.frontmatter,
             Some(&note.id),
         );
+        let frontmatter: HashMap<String, serde_json::Value> = note.frontmatter.clone();
+        let _ = db::record_revision(
+            &conn,
+            &note.id,
+            &note.path,
+            &note.title,
+            &note.content,
+            &frontmatter,
+            "save",
+        );
     }
 
     // Fire the note_saved event so plugins can react (e.g. word-count tracking).
@@ -421,6 +431,91 @@ async fn save_note(state: State<'_, AppState>, note: CampaignNote) -> Result<(),
     );
 
     Ok(())
+}
+
+/// Lists the revision history for a note, newest first.
+#[tauri::command]
+async fn list_note_revisions(
+    state: State<'_, AppState>,
+    note_id: &str,
+) -> Result<Vec<NoteRevision>, String> {
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    db::list_note_revisions(&conn, note_id).map_err(|e| e.to_string())
+}
+
+/// Fetches a single revision by id.
+#[tauri::command]
+async fn get_note_revision(
+    state: State<'_, AppState>,
+    revision_id: &str,
+) -> Result<Option<NoteRevision>, String> {
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    db::get_note_revision(&conn, revision_id).map_err(|e| e.to_string())
+}
+
+/// Restores a note to a previous revision. The write goes through
+/// `validate_safe_path` so it cannot escape the vault boundary.
+#[tauri::command]
+async fn restore_note_revision(
+    state: State<'_, AppState>,
+    revision_id: &str,
+) -> Result<CampaignNote, String> {
+    let revision = {
+        let conn_arc = state.conn.lock().await;
+        let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+        db::get_note_revision(&conn, revision_id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Revision not found")?
+    };
+
+    let vault_path = state.vault_path.lock().await;
+    let file_path = validate_safe_path(&vault_path, &revision.path)?;
+
+    let frontmatter: HashMap<String, serde_json::Value> =
+        serde_json::from_str(&revision.frontmatter_json).unwrap_or_default();
+
+    write_note_to_disk(&file_path, &revision.content, &frontmatter)?;
+
+    drop(vault_path);
+
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    let note_id = db::upsert_note(
+        &conn,
+        &revision.path,
+        &revision.title,
+        &revision.content,
+        &frontmatter,
+        Some(&revision.note_id),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let _ = db::record_revision(
+        &conn,
+        &note_id,
+        &revision.path,
+        &revision.title,
+        &revision.content,
+        &frontmatter,
+        "restore",
+    );
+
+    if watcher::should_ai_index(&file_path, &frontmatter) {
+        let _ = search::index_note_vectors(&conn, &note_id, &revision.content);
+    } else {
+        let _ = db::clear_note_chunks(&conn, &note_id);
+    }
+    search::invalidate_cache();
+
+    Ok(CampaignNote {
+        id: note_id,
+        title: revision.title,
+        path: revision.path,
+        frontmatter,
+        content: revision.content,
+    })
 }
 
 /// Sanitizes an asset filename so it is a single, non-hidden, non-empty file name.
@@ -801,6 +896,18 @@ fn restore_note_impl(
     )
     .unwrap_or_default();
 
+    // Record a revision for the restored note so the restore point itself is
+    // recoverable through the archaeology panel.
+    let _ = db::record_revision(
+        conn,
+        &note_id,
+        &original_rel_path,
+        title,
+        &content,
+        &frontmatter,
+        "restore",
+    );
+
     if watcher::should_ai_index(&original_file_path, &frontmatter) {
         let _ = search::index_note_vectors(conn, &note_id, &content);
     } else {
@@ -871,6 +978,18 @@ fn rename_note_impl(
         &content,
         &frontmatter_map,
         Some(&existing_id),
+    );
+
+    // Renames preserve the existing note id and may change content when the
+    // underlying file is re-parsed. Record a revision for the new location.
+    let _ = db::record_revision(
+        conn,
+        &existing_id,
+        new_path,
+        &title,
+        &content,
+        &frontmatter_map,
+        "rename",
     );
 
     search::invalidate_cache();
@@ -2044,6 +2163,15 @@ async fn capture_note(
     let conn = conn_guard.lock().map_err(|e| e.to_string())?;
     let note_id = db::upsert_note(&conn, &rel_path, clean_title, content, &frontmatter, None)
         .map_err(|e| e.to_string())?;
+    let _ = db::record_revision(
+        &conn,
+        &note_id,
+        &rel_path,
+        clean_title,
+        content,
+        &frontmatter,
+        "save",
+    );
     if watcher::should_ai_index(&full_path, &frontmatter) {
         let _ = search::index_note_vectors(&conn, &note_id, content);
     }
@@ -2275,7 +2403,35 @@ async fn restore_note_from_snapshot(
 ) -> Result<(), String> {
     let vault_path = state.vault_path.lock().await.clone();
     let snapshots_root = snapshots::snapshots_root_for(&state.campaigns_root);
-    snapshots::restore_note_from_snapshot_impl(&vault_path, &snapshots_root, id, path)
+    snapshots::restore_note_from_snapshot_impl(&vault_path, &snapshots_root, id, path)?;
+
+    // After restoring, re-index the file and record a revision so the
+    // archaeology panel treats snapshot restores as first-class history points.
+    let restored_path = validate_safe_path(&vault_path, path)?;
+    if let Ok((title, content, frontmatter)) = watcher::parse_markdown_file(&restored_path) {
+        let conn_guard = state.conn.lock().await;
+        let conn = conn_guard.lock().map_err(|e| e.to_string())?;
+        let note_id = db::upsert_note(&conn, path, &title, &content, &frontmatter, None)
+            .map_err(|e| e.to_string())?;
+        let frontmatter_for_rev = frontmatter.clone();
+        let _ = db::record_revision(
+            &conn,
+            &note_id,
+            path,
+            &title,
+            &content,
+            &frontmatter_for_rev,
+            "restore",
+        );
+        if watcher::should_ai_index(&restored_path, &frontmatter) {
+            let _ = search::index_note_vectors(&conn, &note_id, &content);
+        } else {
+            let _ = db::clear_note_chunks(&conn, &note_id);
+        }
+        search::invalidate_cache();
+    }
+
+    Ok(())
 }
 
 /// Lists the markdown notes currently held in the `_liminal/Captures/` holding
@@ -4192,6 +4348,9 @@ Lord Malakor is the ruler of the Shadow Keep, a forbidding fortress built into t
             list_liminal_notes,
             claim_liminal_note,
             make_world_from_liminal,
+            list_note_revisions,
+            get_note_revision,
+            restore_note_revision,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -4218,6 +4377,7 @@ pub fn export_bindings_to(path: impl AsRef<std::path::Path>) {
         .typ::<NoteType>()
         .typ::<ProvenanceType>()
         .typ::<WorldTheme>()
+        .typ::<NoteRevision>()
         .typ::<WorldManifest>()
         .typ::<WorldInfo>()
         .dangerously_cast_bigints_to_number()

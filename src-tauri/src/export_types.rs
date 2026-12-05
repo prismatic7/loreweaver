@@ -395,6 +395,24 @@ pub struct ProvenanceType {
     pub label: String,
 }
 
+/// One revision entry for a note, stored in `note_revisions`.
+#[derive(Serialize, Deserialize, Clone, Debug, Type)]
+pub struct NoteRevision {
+    pub id: String,
+    pub note_id: String,
+    pub path: String,
+    pub title: String,
+    pub content: String,
+    /// Serialized JSON of the frontmatter at the time of the revision.
+    pub frontmatter_json: String,
+    /// FNV-1a hash of the revision content used for deduplication.
+    pub content_hash: i64,
+    /// What caused the revision: `save`, `watch`, `restore`, etc.
+    pub cause: String,
+    /// Unix seconds when the revision was recorded.
+    pub created_at: i64,
+}
+
 /// Per-world theme overrides layered on top of the global Ledger tokens.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, Type)]
 pub struct WorldTheme {
@@ -554,6 +572,7 @@ pub fn export_bindings_to(path: impl AsRef<std::path::Path>) {
         .typ::<NoteType>()
         .typ::<ProvenanceType>()
         .typ::<WorldTheme>()
+        .typ::<NoteRevision>()
         .typ::<WorldManifest>()
         .typ::<WorldInfo>()
         .typ::<ContextItem>()

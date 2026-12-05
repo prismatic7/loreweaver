@@ -523,6 +523,21 @@ description = "Allows the restore_note_from_snapshot command to be invoked by th
 commands = { allow = ["restore_note_from_snapshot"] }
 
 [[permission]]
+identifier = "allow-list-note-revisions"
+description = "Allows the list_note_revisions command to be invoked by the frontend"
+commands = { allow = ["list_note_revisions"] }
+
+[[permission]]
+identifier = "allow-get-note-revision"
+description = "Allows the get_note_revision command to be invoked by the frontend"
+commands = { allow = ["get_note_revision"] }
+
+[[permission]]
+identifier = "allow-restore-note-revision"
+description = "Allows the restore_note_revision command to be invoked by the frontend"
+commands = { allow = ["restore_note_revision"] }
+
+[[permission]]
 identifier = "allow-search-engine-ready"
 description = "Allows the search_engine_ready command to be invoked by the frontend"
 commands = { allow = ["search_engine_ready"] }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, lazy, Suspense } from "react";
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Eye,
@@ -7,13 +7,17 @@ import {
   Copy,
   Image as ImageIcon,
   Columns2,
+  History,
 } from "lucide-react";
 import { CampaignNote, DEFAULT_PROVENANCE_TAXONOMY, ProvenanceType } from "../types";
+import type { NoteRevision } from "../bindings";
 import { NoteOutline } from "./NoteOutline";
 import { parseNoteTags } from "../utils/tags";
 import { VaultTree } from "./VaultTree";
 import { CoWriterDiff } from "./CoWriterDiff";
+import { diffLines } from "../utils/diff";
 import { SavedSearchesSection } from "./SavedSearchesSection";
+import { ConfirmModal } from "./Modals";
 
 export interface TemplateProperty {
   type: "number" | "boolean" | "string";
@@ -188,6 +192,11 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
   const [reviseInstruction, setReviseInstruction] = useState("");
   const [revisePromptOpen, setRevisePromptOpen] = useState(false);
   const [isRevising, setIsRevising] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [revisions, setRevisions] = useState<NoteRevision[]>([]);
+  const [selectedRevision, setSelectedRevision] = useState<NoteRevision | null>(null);
+  const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
+  const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
 
   const handleRevise = async () => {
     const instruction = reviseInstruction.trim();
@@ -225,6 +234,56 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
       console.error("Humanise failed:", err);
     }
   };
+
+  const loadRevisions = useCallback(async (noteId: string) => {
+    try {
+      const data = await invoke<NoteRevision[]>("list_note_revisions", { noteId });
+      setRevisions(data || []);
+      setSelectedRevision(null);
+    } catch (err) {
+      console.error("Failed to load revisions:", err);
+    }
+  }, []);
+
+  const handleToggleHistory = useCallback(async () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next && currentNote?.id) {
+      await loadRevisions(currentNote.id);
+    } else if (!next) {
+      setSelectedRevision(null);
+    }
+  }, [historyOpen, currentNote, loadRevisions]);
+
+  const handleSelectRevision = useCallback(async (rev: NoteRevision) => {
+    try {
+      const full = await invoke<NoteRevision>("get_note_revision", { id: rev.id });
+      setSelectedRevision(full || rev);
+    } catch (err) {
+      console.error("Failed to fetch revision:", err);
+    }
+  }, []);
+
+  const handleConfirmRestore = useCallback((id: string) => {
+    setConfirmRestoreId(id);
+  }, []);
+
+  const handleRestoreRevision = useCallback(async () => {
+    if (!confirmRestoreId) return;
+    setRestoringRevisionId(confirmRestoreId);
+    try {
+      await invoke("restore_note_revision", { id: confirmRestoreId });
+      setConfirmRestoreId(null);
+      setSelectedRevision(null);
+      if (currentNote?.id) {
+        await loadRevisions(currentNote.id);
+      }
+    } catch (err) {
+      console.error("Failed to restore revision:", err);
+    } finally {
+      setRestoringRevisionId(null);
+    }
+  }, [confirmRestoreId, currentNote, loadRevisions]);
 
   const effectiveNotes = useMemo(() => {
     if (notes) return notes;
@@ -556,6 +615,26 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
                     </button>
                   </div>
 
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleToggleHistory}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      padding: "4px 10px",
+                      borderRadius: 0,
+                      fontSize: "11px",
+                      background: historyOpen ? "var(--surface)" : undefined,
+                      color: historyOpen ? "var(--accent)" : "var(--fg)",
+                    }}
+                    title="View note history"
+                    data-testid="history-btn"
+                    data-od-id="history-btn"
+                  >
+                    <History size={12} /> History
+                  </button>
+
                   {handleGenerateImageFromNote && currentNote && (
                     <button
                       className="btn btn-sm"
@@ -600,6 +679,169 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
                     <Trash2 size={12} /> Trash Note
                   </button>
                 </div>
+
+                {historyOpen && currentNote && (
+                  <div
+                    data-testid="history-panel"
+                    data-od-id="history-panel"
+                    style={{
+                      border: "1px solid var(--border)",
+                      background: "var(--surface)",
+                      padding: "12px",
+                      marginBottom: "16px",
+                      maxHeight: "280px",
+                      overflowY: "auto",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: "8px",
+                      }}
+                    >
+                      <strong style={{ fontSize: "13px" }}>History</strong>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setHistoryOpen(false)}
+                        style={{ fontSize: "11px", cursor: "pointer" }}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {revisions.length === 0 ? (
+                      <div style={{ fontSize: "12px", color: "var(--muted)" }}>
+                        No revisions history for this note.
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", gap: "12px" }}>
+                        <div style={{ width: "180px", flexShrink: 0 }}>
+                          {revisions.map((rev) => (
+                            <button
+                              key={rev.id}
+                              aria-label={`Revision from ${new Date(rev.created_at).toLocaleString()}`}
+                              onClick={() => handleSelectRevision(rev)}
+                              style={{
+                                display: "block",
+                                width: "100%",
+                                textAlign: "left",
+                                padding: "6px 8px",
+                                marginBottom: "4px",
+                                fontSize: "11px",
+                                border:
+                                  selectedRevision?.id === rev.id
+                                    ? "1px solid var(--accent)"
+                                    : "1px solid var(--border)",
+                                background:
+                                  selectedRevision?.id === rev.id
+                                    ? "var(--bg)"
+                                    : "transparent",
+                                cursor: "pointer",
+                              }}
+                            >
+                              {new Date(rev.created_at).toLocaleString()}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          {selectedRevision ? (
+                            <>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  marginBottom: "8px",
+                                }}
+                              >
+                                <span style={{ fontSize: "12px", color: "var(--muted)" }}>
+                                  {new Date(selectedRevision.created_at).toLocaleString()}
+                                </span>
+                                <button
+                                  className="btn btn-sm"
+                                  onClick={() => handleConfirmRestore(selectedRevision.id)}
+                                  disabled={restoringRevisionId === selectedRevision.id}
+                                  style={{ fontSize: "11px", cursor: "pointer" }}
+                                >
+                                  {restoringRevisionId === selectedRevision.id
+                                    ? "Restoring…"
+                                    : "Restore this version"}
+                                </button>
+                              </div>
+                              <div
+                                style={{
+                                  fontFamily: "var(--font-mono)",
+                                  fontSize: "11px",
+                                  border: "1px solid var(--border)",
+                                  padding: "8px",
+                                  maxHeight: "180px",
+                                  overflowY: "auto",
+                                }}
+                              >
+                                {(() => {
+                                  const result = diffLines(
+                                    currentNote.content,
+                                    selectedRevision.content,
+                                  );
+                                  if (result.hunks.length === 0) {
+                                    return (
+                                      <div style={{ color: "var(--muted)" }}>
+                                        No changes from current version.
+                                      </div>
+                                    );
+                                  }
+                                  return result.hunks.map((hunk, idx) => (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        border: "1px solid var(--border)",
+                                        marginBottom: "6px",
+                                      }}
+                                    >
+                                      {hunk.leftLines.map((line, i) => (
+                                        <div
+                                          key={`l-${i}`}
+                                          style={{
+                                            padding: "2px 4px",
+                                            background:
+                                              "color-mix(in srgb, var(--danger) 12%, transparent)",
+                                            color: "var(--danger)",
+                                            whiteSpace: "pre-wrap",
+                                          }}
+                                        >
+                                          − {line}
+                                        </div>
+                                      ))}
+                                      {hunk.rightLines.map((line, i) => (
+                                        <div
+                                          key={`r-${i}`}
+                                          style={{
+                                            padding: "2px 4px",
+                                            background:
+                                              "color-mix(in srgb, var(--success) 12%, transparent)",
+                                            color: "var(--success)",
+                                            whiteSpace: "pre-wrap",
+                                          }}
+                                        >
+                                          + {line}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ));
+                                })()}
+                              </div>
+                            </>
+                          ) : (
+                            <div style={{ fontSize: "12px", color: "var(--muted)" }}>
+                              Select a revision to compare with the current note.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {isEditingNote ? (
                   <div>
@@ -1379,6 +1621,12 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
           rightText={reviseRight}
           onAccept={(result) => setEditContent(result)}
           onClose={() => setReviseOpen(false)}
+        />
+        <ConfirmModal
+          open={Boolean(confirmRestoreId)}
+          message="Restore this revision? Current note content will be overwritten."
+          onConfirm={handleRestoreRevision}
+          onCancel={() => setConfirmRestoreId(null)}
         />
       </div>
     </div>

@@ -384,7 +384,22 @@ fn process_file_event(
             Ok((title, content, frontmatter)) => {
                 match db::upsert_note(conn, &rel_path, &title, &content, &frontmatter, None) {
                     Ok(note_id) => {
+                        // Record a revision for externally edited notes so the
+                        // archaeology panel captures changes made outside the
+                        // in-app editor (e.g. an external text editor or sync).
                         if ext == "md" {
+                            let frontmatter_for_rev = frontmatter.clone();
+                            if let Err(e) = db::record_revision(
+                                conn,
+                                &note_id,
+                                &rel_path,
+                                &title,
+                                &content,
+                                &frontmatter_for_rev,
+                                "watch",
+                            ) {
+                                eprintln!("Failed to record note revision: {:?}", e);
+                            }
                             if should_ai_index(path, &frontmatter) {
                                 if let Err(e) =
                                     crate::search::index_note_vectors(conn, &note_id, &content)
