@@ -43,6 +43,8 @@ export type AppView =
 export interface AppShellProps {
   /** Title-bar slot for the activity centre (F4.5). */
   activitySlot?: React.ReactNode;
+  /** Tab bar and back/forward history controls rendered above the main workspace. */
+  tabsSlot?: React.ReactNode;
   activeView: AppView;
   setActiveView: (view: AppView) => void;
   theme: ThemePreference;
@@ -80,6 +82,7 @@ export interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({
   activitySlot,
+  tabsSlot,
   activeView,
   setActiveView,
   theme,
@@ -441,6 +444,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
         )}
 
+        {tabsSlot}
         <div
           className="workspace-content"
           style={{ flex: 1, overflow: "hidden", display: "flex" }}
