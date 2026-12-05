@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { AppView } from "../components/AppShell";
 
 export interface NavigationHistoryEntry {
@@ -11,60 +11,93 @@ export interface UseNavigationHistoryOptions {
   capacity?: number;
 }
 
+export interface NavigationHistoryState {
+  entries: NavigationHistoryEntry[];
+  index: number;
+}
+
+function makeEntry(entry: Omit<NavigationHistoryEntry, "timestamp">): NavigationHistoryEntry {
+  return { ...entry, timestamp: Date.now() };
+}
+
 export function useNavigationHistory(
+  vaultPath: string,
   options: UseNavigationHistoryOptions = {},
 ) {
   const capacity = options.capacity ?? 50;
-  const [entries, setEntries] = useState<NavigationHistoryEntry[]>([]);
-  const [index, setIndex] = useState(-1);
+  const [state, setState] = useState<NavigationHistoryState>({ entries: [], index: -1 });
+  const vaultRef = useRef(vaultPath);
+
+  // Reset whenever the vault changes. A separate reset ref keeps per-vault
+  // history isolated so Back/Forward never leaks between worlds.
+  if (vaultRef.current !== vaultPath) {
+    vaultRef.current = vaultPath;
+    setState({ entries: [], index: -1 });
+  }
+
+  const { entries, index } = state;
 
   const canGoBack = index > 0;
   const canGoForward = index >= 0 && index < entries.length - 1;
 
+  const current = useMemo(() => entries[index] ?? null, [entries, index]);
+
   const push = useCallback(
     (entry: Omit<NavigationHistoryEntry, "timestamp">) => {
-      setEntries((prev) => {
-        const nextIndex = index + 1;
-        const trimmed = prev.slice(0, nextIndex);
-        const next = [...trimmed, { ...entry, timestamp: Date.now() }];
+      setState((prev: NavigationHistoryState) => {
+        const nextIndex = prev.index + 1;
+        const trimmed = prev.entries.slice(0, nextIndex);
+        const head = trimmed[trimmed.length - 1];
+        const newEntry = makeEntry(entry);
+        if (head && head.view === newEntry.view && head.noteId === newEntry.noteId) {
+          return prev;
+        }
+        const next = [...trimmed, newEntry];
         if (next.length > capacity) {
           next.shift();
         }
-        return next;
+        return { entries: next, index: nextIndex };
       });
-      setIndex((prev) => Math.min(prev + 1, capacity - 1));
     },
-    [capacity, index],
+    [capacity],
+  );
+
+  const seed = useCallback(
+    (entry: Omit<NavigationHistoryEntry, "timestamp">) => {
+      setState((prev: NavigationHistoryState) => {
+        if (prev.entries.length > 0) return prev;
+        return { entries: [makeEntry(entry)], index: 0 };
+      });
+    },
+    [],
   );
 
   const back = useCallback(() => {
-    if (!canGoBack) return null;
-    const nextIndex = Math.max(0, index - 1);
-    const entry = entries[nextIndex];
-    setIndex(nextIndex);
-    return entry;
-  }, [canGoBack, entries, index]);
+    setState((prev: NavigationHistoryState) => {
+      if (prev.index <= 0) return prev;
+      return { ...prev, index: prev.index - 1 };
+    });
+  }, []);
 
   const forward = useCallback(() => {
-    if (!canGoForward) return null;
-    const nextIndex = Math.min(entries.length - 1, index + 1);
-    const entry = entries[nextIndex];
-    setIndex(nextIndex);
-    return entry;
-  }, [canGoForward, entries, index]);
-
-  const current = useMemo(() => entries[index] ?? null, [entries, index]);
+    setState((prev: NavigationHistoryState) => {
+      if (prev.index < 0 || prev.index >= prev.entries.length - 1) return prev;
+      return { ...prev, index: prev.index + 1 };
+    });
+  }, []);
 
   const replaceCurrent = useCallback(
     (entry: Omit<NavigationHistoryEntry, "timestamp">) => {
-      setEntries((prev) => {
-        if (prev.length === 0) return [{ ...entry, timestamp: Date.now() }];
-        const next = [...prev];
-        next[index] = { ...entry, timestamp: Date.now() };
-        return next;
+      setState((prev: NavigationHistoryState) => {
+        if (prev.entries.length === 0) {
+          return { entries: [makeEntry(entry)], index: 0 };
+        }
+        const next = [...prev.entries];
+        next[prev.index] = makeEntry(entry);
+        return { ...prev, entries: next };
       });
     },
-    [index],
+    [],
   );
 
   return {
@@ -73,6 +106,7 @@ export function useNavigationHistory(
     canGoBack,
     canGoForward,
     push,
+    seed,
     back,
     forward,
     current,

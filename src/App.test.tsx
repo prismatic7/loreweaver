@@ -34,6 +34,16 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
+const pressKey = (key: string, modifiers: { metaKey?: boolean; ctrlKey?: boolean } = {}) => {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...modifiers,
+  });
+  window.dispatchEvent(event);
+};
+
 describe("Loreweaver Main UI App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -76,6 +86,87 @@ describe("Loreweaver Main UI App", () => {
     fireEvent.click(rulesNav);
 
     // Verify rules view has loaded
+    await waitFor(() => {
+      expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
+    });
+  });
+
+  it("navigates back and forward through the history using the ribbon buttons", async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Workspace")).toBeInTheDocument();
+    });
+
+    // Travel: dashboard -> vault -> rules
+    const vaultNav = screen.getByTitle("Campaign Vault");
+    const rulesNav = screen.getByTitle("Rulebooks & SRDs");
+
+    fireEvent.click(vaultNav);
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Notes")).toBeInTheDocument();
+    });
+
+    fireEvent.click(rulesNav);
+    await waitFor(() => {
+      expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
+    });
+
+    // Back should return to vault
+    const backBtn = screen.getByTitle("Back");
+    fireEvent.click(backBtn);
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Notes")).toBeInTheDocument();
+    });
+
+    // Forward should return to rules
+    const forwardBtn = screen.getByTitle("Forward");
+    fireEvent.click(forwardBtn);
+    await waitFor(() => {
+      expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
+    });
+  });
+
+  it("restores the last saved view instead of forcing the vault", async () => {
+    // Simulate a previously saved view of "rules" for this vault
+    localStorage.setItem(
+      "loreweaver:lastView:/mock/vault",
+      JSON.stringify({ view: "rules", noteId: null }),
+    );
+
+    render(<App />);
+
+    // Should land on the saved "rules" view, not the vault
+    await waitFor(() => {
+      expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
+    });
+  });
+
+  it("supports ⌘[ / ⌘] keyboard shortcuts for back and forward", async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Workspace")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle("Campaign Vault"));
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Notes")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle("Rulebooks & SRDs"));
+    await waitFor(() => {
+      expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
+    });
+
+    // ⌘[ to go back
+    pressKey("[", { metaKey: true });
+    await waitFor(() => {
+      expect(screen.getByText("Campaign Notes")).toBeInTheDocument();
+    });
+
+    // ⌘] to go forward
+    pressKey("]", { metaKey: true });
     await waitFor(() => {
       expect(screen.getByText("Rulebook Entries")).toBeInTheDocument();
     });

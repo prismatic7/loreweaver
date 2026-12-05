@@ -166,7 +166,11 @@ function App() {
   // filter" and "filter still resolving" must not look identical.
   const vaultNotes = savedSearches.active ? (savedSearches.results ?? []) : notes;
   const documentTabs = useDocumentTabs(vaultPath, notes);
-  const navigationHistory = useNavigationHistory();
+  const navigationHistory = useNavigationHistory(vaultPath);
+  const navigationHistoryRef = useRef(navigationHistory);
+  useEffect(() => {
+    navigationHistoryRef.current = navigationHistory;
+  }, [navigationHistory]);
   const {
     rules,
     setRules,
@@ -272,71 +276,104 @@ function App() {
     );
   }, [currentNote, isEditingNote, editTitle, editContent, editFrontmatter, normalizeCampaignMarkdown]);
 
-  // Navigation guard: warn before leaving a note with unsaved edits. The user
-  // can still confirm to discard and leave without saving.
-  const guardedSetActiveView = useCallback(
-    (view: AppView) => {
-      const doSet = () => {
-        setActiveView(view);
-        navigationHistory.push({ view, noteId: selectedNoteId });
-        if (view !== "vault" && view !== "canvas") {
-          saveLastView(vaultPath, view, selectedNoteId);
-        }
-      };
-      if (hasUnsavedChanges) {
-        confirm("You have unsaved changes. Leave without saving?", doSet);
-      } else {
-        doSet();
-      }
-    },
-    [hasUnsavedChanges, confirm, setActiveView, navigationHistory, selectedNoteId, vaultPath],
-  );
-
-  const guardedSetSelectedNoteId = useCallback(
-    (id: string) => {
-      const doSet = () => {
-        setSelectedNoteId(id);
-        const note = notes.find((n) => n.id === id);
-        if (note) {
-          documentTabs.openTab(note);
-          navigationHistory.push({ view: activeView, noteId: id });
-          saveLastView(vaultPath, activeView, id);
-        }
-      };
-      if (hasUnsavedChanges && id !== selectedNoteId) {
-        confirm("You have unsaved changes. Leave without saving?", doSet);
-      } else {
-        doSet();
-      }
-    },
-    [hasUnsavedChanges, selectedNoteId, confirm, setSelectedNoteId, notes, documentTabs, activeView, navigationHistory, vaultPath],
-  );
+  // Tracks whether the user has navigated within the current vault. Restore
+  // last view only runs when this is false for a given vault, so switching
+  // worlds still allows each world's own saved view to be restored once.
+  const hasNavigatedForVaultRef = useRef<Set<string>>(new Set());
 
   // Unsaved-changes guard for the map builder. When the map is dirty and the
   // user tries to leave the map view, route through a Save / Discard / Cancel
   // prompt instead of silently discarding.
   const [mapDirty, setMapDirty] = useState(false);
   const [mapSave, setMapSave] = useState<(() => Promise<boolean>) | null>(null);
-  const [pendingMapNav, setPendingMapNav] = useState<AppView | null>(null);
+  const [pendingMapNav, setPendingMapNav] = useState<{ view: AppView; noteId?: string } | null>(null);
   const [showMapGuard, setShowMapGuard] = useState(false);
 
-  const requestViewChange = useCallback(
-    (next: AppView) => {
-      if (activeView === "map" && mapDirty && next !== "map") {
-        setPendingMapNav(next);
+  // Single guarded navigation primitive used by Back, Forward, tabs, close and
+  // any internal view/note change. The guard runs before any of the navigation
+  // state mutates, and history/tabs are only updated after the guard passes.
+  const navigateTo = useCallback(
+    (options: {
+      view: AppView;
+      noteId?: string;
+      skipHistory?: boolean;
+      historyAction?: "back" | "forward";
+      bypassMapGuard?: boolean;
+    }) => {
+      const { view, noteId, skipHistory, historyAction, bypassMapGuard } = options;
+
+      const commit = () => {
+        if (noteId) {
+          const note = notes.find((n) => n.id === noteId);
+          if (note) documentTabs.openTab(note);
+          setSelectedNoteId(noteId);
+        }
+        setActiveView(view);
+        saveLastView(vaultPath, view, noteId ?? selectedNoteId ?? null);
+        hasNavigatedForVaultRef.current.add(vaultPath);
+
+        if (historyAction === "back") {
+          navigationHistory.back();
+        } else if (historyAction === "forward") {
+          navigationHistory.forward();
+        } else if (!skipHistory) {
+          navigationHistory.push({ view, noteId: noteId ?? selectedNoteId ?? null });
+        }
+      };
+
+      if (!bypassMapGuard && activeView === "map" && mapDirty && view !== "map") {
+        setPendingMapNav({ view, noteId });
         setShowMapGuard(true);
         return;
       }
-      guardedSetActiveView(next);
+
+      if (hasUnsavedChanges && noteId !== selectedNoteId) {
+        confirm("You have unsaved changes. Leave without saving?", () => {
+          commit();
+        });
+        return;
+      }
+
+      commit();
     },
-    [activeView, mapDirty, guardedSetActiveView],
+    [
+      activeView,
+      mapDirty,
+      hasUnsavedChanges,
+      selectedNoteId,
+      notes,
+      documentTabs,
+      setActiveView,
+      setSelectedNoteId,
+      vaultPath,
+      navigationHistory,
+      confirm,
+    ],
+  );
+
+  const guardedSetActiveView = useCallback(
+    (view: AppView) => navigateTo({ view }),
+    [navigateTo],
+  );
+
+  const guardedSetSelectedNoteId = useCallback(
+    (id: string) => navigateTo({ view: activeView, noteId: id }),
+    [navigateTo, activeView],
+  );
+
+  const requestViewChange = useCallback(
+    (next: AppView) => {
+      navigateTo({ view: next });
+    },
+    [navigateTo],
   );
 
   const handleMapGuardDiscard = () => {
+    const target = pendingMapNav;
     setShowMapGuard(false);
-    if (pendingMapNav) {
-      guardedSetActiveView(pendingMapNav);
-      setPendingMapNav(null);
+    setPendingMapNav(null);
+    if (target) {
+      navigateTo({ view: target.view, noteId: target.noteId, bypassMapGuard: true });
     }
   };
 
@@ -345,10 +382,11 @@ function App() {
       const ok = await mapSave();
       if (!ok) return; // save failed — stay on the map
     }
+    const target = pendingMapNav;
     setShowMapGuard(false);
-    if (pendingMapNav) {
-      guardedSetActiveView(pendingMapNav);
-      setPendingMapNav(null);
+    setPendingMapNav(null);
+    if (target) {
+      navigateTo({ view: target.view, noteId: target.noteId, bypassMapGuard: true });
     }
   };
 
@@ -403,6 +441,28 @@ function App() {
         } else {
           void undo.undo();
         }
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "[") {
+        e.preventDefault();
+        const history = navigationHistoryRef.current;
+        const target = history.entries[history.index - 1];
+        if (target) {
+          navigateTo({
+            view: target.view,
+            noteId: target.noteId ?? undefined,
+            historyAction: "back",
+          });
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "]") {
+        e.preventDefault();
+        const history = navigationHistoryRef.current;
+        const target = history.entries[history.index + 1];
+        if (target) {
+          navigateTo({
+            view: target.view,
+            noteId: target.noteId ?? undefined,
+            historyAction: "forward",
+          });
+        }
       } else if (e.key === "F1") {
         e.preventDefault();
         requestViewChange("run");
@@ -417,7 +477,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [immediateSave, undo, requestViewChange, presentationMode]);
+  }, [immediateSave, undo, requestViewChange, presentationMode, navigateTo]);
 
   const { renderMarkdown } = useMarkdownRender({
     notes,
@@ -547,26 +607,21 @@ function App() {
     };
   }, [refreshVaultData, loadVaults, loadNotes, loadFolders]);
 
-  // Restore last view once the active vault and its notes are available.
-  const restoreAttemptedRef = useRef(false);
+  // Restore last view once per vault, only if the user has not already
+  // navigated in this vault and no deep-link is queued. The restored view is
+  // honoured exactly as saved, including non-vault views and note-less views.
+  const restoreAttemptedForVaultRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!vaultPath || notes.length === 0 || restoreAttemptedRef.current) return;
-    restoreAttemptedRef.current = true;
+    if (!vaultPath) return;
+    if (notes.length === 0) return;
+    if (restoreAttemptedForVaultRef.current.has(vaultPath)) return;
+    if (hasNavigatedForVaultRef.current.has(vaultPath)) return;
+    if (pendingOpenRef.current) return;
     const last = loadLastView(vaultPath);
     if (!last) return;
-    if (last.noteId) {
-      const note = notes.find((n) => n.id === last.noteId);
-      if (note) {
-        setSelectedNoteId(note.id);
-        documentTabs.openTab(note);
-        setActiveView(last.view === "canvas" ? "canvas" : "vault");
-      } else {
-        setActiveView(last.view);
-      }
-    } else {
-      setActiveView(last.view);
-    }
-  }, [vaultPath, notes, setSelectedNoteId, setActiveView, documentTabs]);
+    restoreAttemptedForVaultRef.current.add(vaultPath);
+    navigateTo({ view: last.view, noteId: last.noteId ?? undefined, skipHistory: true });
+  }, [vaultPath, notes, navigateTo]);
 
 
   const { initVaultChat } = agent;
@@ -1033,13 +1088,13 @@ function App() {
               type="button"
               className="document-tabs-history-btn"
               onClick={() => {
-                const entry = navigationHistory.back();
-                if (!entry) return;
-                if (entry.noteId) {
-                  setSelectedNoteId(entry.noteId);
-                  documentTabs.setActiveTabId(entry.noteId);
-                }
-                setActiveView(entry.view);
+                const target = navigationHistory.entries[navigationHistory.index - 1];
+                if (!target) return;
+                navigateTo({
+                  view: target.view,
+                  noteId: target.noteId ?? undefined,
+                  historyAction: "back",
+                });
               }}
               disabled={!navigationHistory.canGoBack}
               title="Back"
@@ -1051,13 +1106,13 @@ function App() {
               type="button"
               className="document-tabs-history-btn"
               onClick={() => {
-                const entry = navigationHistory.forward();
-                if (!entry) return;
-                if (entry.noteId) {
-                  setSelectedNoteId(entry.noteId);
-                  documentTabs.setActiveTabId(entry.noteId);
-                }
-                setActiveView(entry.view);
+                const target = navigationHistory.entries[navigationHistory.index + 1];
+                if (!target) return;
+                navigateTo({
+                  view: target.view,
+                  noteId: target.noteId ?? undefined,
+                  historyAction: "forward",
+                });
               }}
               disabled={!navigationHistory.canGoForward}
               title="Forward"
@@ -1070,15 +1125,19 @@ function App() {
             tabs={documentTabs.tabs}
             activeTabId={documentTabs.activeTabId}
             onSelect={(id) => {
-              const note = notes.find((n) => n.id === id);
-              if (note) {
-                setSelectedNoteId(note.id);
-                documentTabs.setActiveTabId(note.id);
-                setActiveView("vault");
-                navigationHistory.push({ view: "vault", noteId: note.id });
+              navigateTo({ view: "vault", noteId: id });
+            }}
+            onClose={(id) => {
+              const wasActive = documentTabs.activeTabId === id;
+              const nextId = documentTabs.closeTab(id);
+              if (wasActive) {
+                if (nextId) {
+                  navigateTo({ view: "vault", noteId: nextId });
+                } else {
+                  navigateTo({ view: "vault" });
+                }
               }
             }}
-            onClose={documentTabs.closeTab}
             onTogglePin={documentTabs.togglePin}
           />
         </div>

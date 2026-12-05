@@ -115,4 +115,35 @@ describe("useDocumentTabs", () => {
       false,
     );
   });
+
+  it("returns the next active id when closing a tab", () => {
+    const { result } = renderHook(() => useDocumentTabs("vault-a"));
+    act(() => result.current.openTab(note("n1", "Alpha")));
+    act(() => result.current.openTab(note("n2", "Beta")));
+    let nextId: string | null = null;
+    act(() => {
+      nextId = result.current.closeTab("n2");
+    });
+    expect(nextId).toBe("n1");
+    expect(result.current.activeTabId).toBe("n1");
+  });
+
+  it("does not clobber a different vault's tabs when a late notes update arrives", () => {
+    const { result, rerender } = renderHook(
+      ({ vaultPath, notes }: { vaultPath: string; notes: CampaignNote[] }) =>
+        useDocumentTabs(vaultPath, notes),
+      {
+        initialProps: {
+          vaultPath: "vault-a",
+          notes: [note("a1", "Alpha")],
+        },
+      },
+    );
+    act(() => result.current.openTab(note("a1", "Alpha")));
+    rerender({ vaultPath: "vault-b", notes: [note("b1", "Beta")] });
+    act(() => result.current.openTab(note("b1", "Beta")));
+    rerender({ vaultPath: "vault-b", notes: [] });
+    expect(result.current.tabs).toHaveLength(1);
+    expect(result.current.activeTabId).toBe("b1");
+  });
 });
