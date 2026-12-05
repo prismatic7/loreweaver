@@ -208,6 +208,16 @@ export type NoteRevision = {
 	created_at: number,
 };
 
+/**  Lightweight revision metadata for listing, without full content. */
+export type NoteRevisionMeta = {
+	id: string,
+	note_id: string,
+	path: string,
+	title: string,
+	cause: string,
+	created_at: number,
+};
+
 /**  A single note-type registry entry declared by a world's manifest. */
 export type NoteType = {
 	id: string,

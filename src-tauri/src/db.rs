@@ -130,7 +130,7 @@ pub fn init_db(db_path: &str) -> Result<Connection> {
             content_hash INTEGER NOT NULL,
             cause TEXT NOT NULL DEFAULT 'save',
             created_at INTEGER NOT NULL,
-            FOREIGN KEY (note_id) REFERENCES notes (id) ON DELETE CASCADE
+            FOREIGN KEY (note_id) REFERENCES notes (id) ON DELETE RESTRICT
         );",
         [],
     )?;
@@ -334,6 +334,17 @@ pub fn upsert_note(
 ///
 /// This should be called inside every content write path (`save_note`, external
 /// file watcher sync, restore, and any future path that changes note bytes).
+/// Serialise frontmatter deterministically by sorting keys before encoding.
+fn deterministic_frontmatter_json(frontmatter: &HashMap<String, Value>) -> String {
+    let mut keys: Vec<&String> = frontmatter.keys().collect();
+    keys.sort();
+    let ordered: serde_json::Map<String, Value> = keys
+        .into_iter()
+        .map(|k| (k.clone(), frontmatter[k].clone()))
+        .collect();
+    serde_json::to_string(&ordered).unwrap_or_else(|_| "{}".to_string())
+}
+
 pub fn record_revision(
     conn: &Connection,
     note_id: &str,
@@ -343,7 +354,7 @@ pub fn record_revision(
     frontmatter: &HashMap<String, Value>,
     cause: &str,
 ) -> Result<()> {
-    let frontmatter_json = serde_json::to_string(frontmatter).unwrap_or_else(|_| "{}".to_string());
+    let frontmatter_json = deterministic_frontmatter_json(frontmatter);
     let combined = format!("{}\0{}\0{}", title, content, frontmatter_json);
     let hash = content_hash(combined.as_bytes()) as i64;
 
@@ -394,27 +405,25 @@ pub fn record_revision(
 }
 
 /// Returns the revision history for a note, newest first.
+/// Returns lightweight metadata rows that omit the full content and frontmatter.
 pub fn list_note_revisions(
     conn: &Connection,
     note_id: &str,
-) -> Result<Vec<super::NoteRevision>> {
+) -> Result<Vec<super::NoteRevisionMeta>> {
     let mut stmt = conn.prepare(
-        "SELECT id, note_id, path, title, content, frontmatter_json, content_hash, cause, created_at
+        "SELECT id, note_id, path, title, cause, created_at
          FROM note_revisions
          WHERE note_id = ?1
          ORDER BY created_at DESC, rowid DESC;",
     )?;
     let rows = stmt.query_map(params![note_id], |row| {
-        Ok(super::NoteRevision {
+        Ok(super::NoteRevisionMeta {
             id: row.get(0)?,
             note_id: row.get(1)?,
             path: row.get(2)?,
             title: row.get(3)?,
-            content: row.get(4)?,
-            frontmatter_json: row.get(5)?,
-            content_hash: row.get(6)?,
-            cause: row.get(7)?,
-            created_at: row.get(8)?,
+            cause: row.get(4)?,
+            created_at: row.get(5)?,
         })
     })?;
 
@@ -466,10 +475,83 @@ pub fn delete_note_by_path(conn: &Connection, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Deletes all notes whose path matches a folder prefix and cleans up their FTS entries.
-/// Uses cascading FK deletes for metadata and vector chunks.
+/// Soft-deletes a note by moving its DB row to a hidden `deleted_notes` table so
+/// that revision history can be re-parented later. The file must already be gone.
+pub fn soft_delete_note_by_path(conn: &Connection, path: &str) -> Result<Option<String>> {
+    // Ensure the helper table exists.
+    let _ = conn.execute(
+        "CREATE TABLE IF NOT EXISTS deleted_notes (
+            id TEXT PRIMARY KEY,
+            deleted_at INTEGER NOT NULL
+        );",
+        [],
+    );
+
+    let note_id: Option<String> = conn
+        .query_row("SELECT id FROM notes WHERE path = ?1;", params![path], |r| {
+            r.get(0)
+        })
+        .ok();
+
+    if let Some(ref id) = note_id {
+        let now = chrono::Utc::now().timestamp();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO deleted_notes (id, deleted_at) VALUES (?1, ?2);",
+            params![id, now],
+        );
+    }
+
+    // Purge FTS, metadata and chunks before deleting the note row so foreign keys
+    // on note_metadata/note_chunks can still cascade normally.
+    if let Some(ref id) = note_id {
+        let _ = conn.execute("DELETE FROM notes_fts WHERE note_id = ?1;", params![id]);
+        let _ = conn.execute("DELETE FROM note_metadata WHERE note_id = ?1;", params![id]);
+        let _ = conn.execute("DELETE FROM note_chunks WHERE note_id = ?1;", params![id]);
+    }
+
+    conn.execute("DELETE FROM notes WHERE path = ?1;", params![path])?;
+    Ok(note_id)
+}
+
+/// Returns the note id for a given path, if one exists.
+pub fn find_note_id_by_path(conn: &Connection, path: &str) -> Result<Option<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM notes WHERE path = ?1 LIMIT 1;")?;
+    let mut rows = stmt.query(params![path])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(row.get(0)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Permanently deletes a note and its revision history. Used when emptying trash.
+pub fn permanently_delete_note(conn: &Connection, note_id: &str) -> Result<()> {
+    let _ = conn.execute("DELETE FROM note_revisions WHERE note_id = ?1;", params![note_id]);
+    let _ = conn.execute("DELETE FROM note_metadata WHERE note_id = ?1;", params![note_id]);
+    let _ = conn.execute("DELETE FROM note_chunks WHERE note_id = ?1;", params![note_id]);
+    let _ = conn.execute("DELETE FROM notes_fts WHERE note_id = ?1;", params![note_id]);
+    conn.execute("DELETE FROM notes WHERE id = ?1;", params![note_id])?;
+    Ok(())
+}
+
+/// Updates a note's path in place, preserving its id and revision history.
+pub fn update_note_path(conn: &Connection, note_id: &str, new_path: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE notes SET path = ?1 WHERE id = ?2;",
+        params![new_path, note_id],
+    )?;
+    // Also keep the latest revision path in sync so restores write to the right place.
+    conn.execute(
+        "UPDATE note_revisions SET path = ?1 WHERE note_id = ?2 AND created_at = (SELECT MAX(created_at) FROM note_revisions WHERE note_id = ?2);",
+        params![new_path, note_id],
+    )?;
+    Ok(())
+}
+
+/// Deletes all notes whose path matches a folder prefix and preserves their ids in
+/// `deleted_notes` so revision history can be re-parented on restore. Revisions are
+/// intentionally not purged here.
 pub fn delete_notes_in_folder(conn: &Connection, folder_path: &str) -> Result<()> {
-    // First purge FTS entries for all matching notes so the virtual table stays in sync.
     let _ = conn.execute(
         "DELETE FROM notes_fts WHERE note_id IN (SELECT id FROM notes WHERE path LIKE ?1 OR path = ?2);",
         params![format!("{}/%", folder_path), folder_path],
@@ -1258,8 +1340,11 @@ mod tests {
 
         let revisions = list_note_revisions(&conn, note_id.as_str()).unwrap();
         assert_eq!(revisions.len(), 1);
-        assert_eq!(revisions[0].content, content);
         assert_eq!(revisions[0].cause, "save");
+        let first = get_note_revision(&conn, &revisions[0].id)
+            .unwrap()
+            .expect("revision exists");
+        assert_eq!(first.content, content);
 
         // Same content again should be deduplicated.
         record_revision(&conn, note_id.as_str(), path, title, content, &frontmatter, "save")
@@ -1280,8 +1365,14 @@ mod tests {
         .expect("record second revision");
         let revisions = list_note_revisions(&conn, note_id.as_str()).unwrap();
         assert_eq!(revisions.len(), 2);
-        assert_eq!(revisions[0].content, "Ancient elven city revised.");
-        assert_eq!(revisions[1].content, "Ancient elven city.");
+        let newest = get_note_revision(&conn, &revisions[0].id)
+            .unwrap()
+            .expect("revision exists");
+        let oldest = get_note_revision(&conn, &revisions[1].id)
+            .unwrap()
+            .expect("revision exists");
+        assert_eq!(newest.content, "Ancient elven city revised.");
+        assert_eq!(oldest.content, "Ancient elven city.");
     }
 
     #[test]
@@ -1312,9 +1403,11 @@ mod tests {
 
         let revisions = list_note_revisions(&conn, note_id.as_str()).unwrap();
         assert_eq!(revisions.len(), 3);
-        assert_eq!(revisions[0].content, "content-4");
-        assert_eq!(revisions[1].content, "content-3");
-        assert_eq!(revisions[2].content, "content-2");
+        for (i, meta) in revisions.iter().enumerate() {
+            let rev = get_note_revision(&conn, &meta.id).unwrap().expect("revision exists");
+            let expected = format!("content-{}", 4 - i);
+            assert_eq!(rev.content, expected);
+        }
     }
 
     #[test]

@@ -249,6 +249,7 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
     const next = !historyOpen;
     setHistoryOpen(next);
     if (next && currentNote?.id) {
+      setSelectedRevision(null);
       await loadRevisions(currentNote.id);
     } else if (!next) {
       setSelectedRevision(null);
@@ -272,9 +273,17 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
     if (!confirmRestoreId) return;
     setRestoringRevisionId(confirmRestoreId);
     try {
-      await invoke("restore_note_revision", { id: confirmRestoreId });
+      const restored: CampaignNote = await invoke("restore_note_revision", {
+        id: confirmRestoreId,
+      });
       setConfirmRestoreId(null);
       setSelectedRevision(null);
+      if (restored) {
+        setEditTitle(restored.title);
+        setEditContent(restored.content);
+        setEditFrontmatter(restored.frontmatter);
+        setSelectedNoteId(restored.id);
+      }
       if (currentNote?.id) {
         await loadRevisions(currentNote.id);
       }
@@ -283,7 +292,7 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
     } finally {
       setRestoringRevisionId(null);
     }
-  }, [confirmRestoreId, currentNote, loadRevisions]);
+  }, [confirmRestoreId, currentNote, loadRevisions, setEditTitle, setEditContent, setEditFrontmatter, setSelectedNoteId]);
 
   const effectiveNotes = useMemo(() => {
     if (notes) return notes;
@@ -740,7 +749,7 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
                                 cursor: "pointer",
                               }}
                             >
-                              {new Date(rev.created_at).toLocaleString()}
+                              {new Date(rev.created_at * 1000).toLocaleString()}
                             </button>
                           ))}
                         </div>
@@ -756,7 +765,7 @@ export const CampaignVaultView: React.FC<CampaignVaultViewProps> = ({
                                 }}
                               >
                                 <span style={{ fontSize: "12px", color: "var(--muted)" }}>
-                                  {new Date(selectedRevision.created_at).toLocaleString()}
+                                  {new Date(selectedRevision.created_at * 1000).toLocaleString()}
                                 </span>
                                 <button
                                   className="btn btn-sm"

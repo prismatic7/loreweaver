@@ -413,6 +413,17 @@ pub struct NoteRevision {
     pub created_at: i64,
 }
 
+/// Lightweight revision metadata for listing, without full content.
+#[derive(Serialize, Deserialize, Clone, Debug, Type)]
+pub struct NoteRevisionMeta {
+    pub id: String,
+    pub note_id: String,
+    pub path: String,
+    pub title: String,
+    pub cause: String,
+    pub created_at: i64,
+}
+
 /// Per-world theme overrides layered on top of the global Ledger tokens.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, Type)]
 pub struct WorldTheme {
@@ -573,6 +584,7 @@ pub fn export_bindings_to(path: impl AsRef<std::path::Path>) {
         .typ::<ProvenanceType>()
         .typ::<WorldTheme>()
         .typ::<NoteRevision>()
+        .typ::<NoteRevisionMeta>()
         .typ::<WorldManifest>()
         .typ::<WorldInfo>()
         .typ::<ContextItem>()

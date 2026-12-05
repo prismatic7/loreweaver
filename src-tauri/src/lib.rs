@@ -438,7 +438,7 @@ async fn save_note(state: State<'_, AppState>, note: CampaignNote) -> Result<(),
 async fn list_note_revisions(
     state: State<'_, AppState>,
     note_id: &str,
-) -> Result<Vec<NoteRevision>, String> {
+) -> Result<Vec<NoteRevisionMeta>, String> {
     let conn_arc = state.conn.lock().await;
     let conn = conn_arc.lock().map_err(|e| e.to_string())?;
     db::list_note_revisions(&conn, note_id).map_err(|e| e.to_string())
@@ -448,11 +448,11 @@ async fn list_note_revisions(
 #[tauri::command]
 async fn get_note_revision(
     state: State<'_, AppState>,
-    revision_id: &str,
+    id: &str,
 ) -> Result<Option<NoteRevision>, String> {
     let conn_arc = state.conn.lock().await;
     let conn = conn_arc.lock().map_err(|e| e.to_string())?;
-    db::get_note_revision(&conn, revision_id).map_err(|e| e.to_string())
+    db::get_note_revision(&conn, id).map_err(|e| e.to_string())
 }
 
 /// Restores a note to a previous revision. The write goes through
@@ -460,12 +460,12 @@ async fn get_note_revision(
 #[tauri::command]
 async fn restore_note_revision(
     state: State<'_, AppState>,
-    revision_id: &str,
+    id: &str,
 ) -> Result<CampaignNote, String> {
     let revision = {
         let conn_arc = state.conn.lock().await;
         let conn = conn_arc.lock().map_err(|e| e.to_string())?;
-        db::get_note_revision(&conn, revision_id)
+        db::get_note_revision(&conn, id)
             .map_err(|e| e.to_string())?
             .ok_or("Revision not found")?
     };
@@ -667,6 +667,15 @@ async fn resolve_wiki_link(
         None,
     )
     .map_err(|e| e.to_string())?;
+    let _ = db::record_revision(
+        &conn,
+        &note_id,
+        &rel_path,
+        clean_title,
+        &initial_content,
+        &frontmatter,
+        "wiki-create",
+    );
     drop(conn);
 
     Ok(CampaignNote {
@@ -742,9 +751,9 @@ fn trash_note_impl(
     // Remove original file
     std::fs::remove_file(&file_path).map_err(|e| e.to_string())?;
 
-    // Also remove from SQLite DB directly
-    let _ = db::delete_note_by_path(conn, note_path);
-    let _ = db::delete_note_by_path(conn, clean_path);
+    // Soft-delete from the DB so revision history can be re-parented on restore.
+    let _ = db::soft_delete_note_by_path(conn, note_path);
+    let _ = db::soft_delete_note_by_path(conn, clean_path);
     search::invalidate_cache();
 
     // Return the relative trash path so the caller (and the frontend undo store)
@@ -817,7 +826,7 @@ fn trash_folder_impl(
 
         if write_note_to_disk(&trash_file_path, &content, &frontmatter).is_ok() {
             let _ = std::fs::remove_file(&file_path);
-            let _ = db::delete_note_by_path(conn, &rel_path);
+            let _ = db::soft_delete_note_by_path(conn, &rel_path);
         }
     }
 
@@ -968,8 +977,9 @@ fn rename_note_impl(
         .map(|n| n.id.clone())
         .unwrap_or_else(|| format!("note-{}", uuid::Uuid::new_v4()));
 
-    let _ = db::delete_note_by_path(conn, old_path);
+    // Preserve revision history by updating the existing note row in place.
     let frontmatter_map = frontmatter;
+    let _ = db::update_note_path(conn, &existing_id, new_path);
 
     let _ = db::upsert_note(
         conn,
@@ -1103,6 +1113,7 @@ fn tag_note_impl(
         .unwrap_or_else(|| format!("note-{}", uuid::Uuid::new_v4()));
     db::upsert_note(conn, clean_path, &title, &content, &frontmatter, Some(&id))
         .map_err(|e| format!("file updated but index update failed: {}", e))?;
+    let _ = db::record_revision(conn, &id, clean_path, &title, &content, &frontmatter, "tag");
 
     Ok(CampaignNote {
         id,
@@ -1356,7 +1367,7 @@ async fn rename_folder(
     for note in notes {
         if note.path.starts_with(&old_prefix) {
             let updated_path = format!("{}{}", new_prefix, &note.path[old_prefix.len()..]);
-            let _ = db::delete_note_by_path(&conn, &note.path);
+            let _ = db::update_note_path(&conn, &note.id, &updated_path);
             let _ = db::upsert_note(
                 &conn,
                 &updated_path,
@@ -1480,8 +1491,13 @@ async fn empty_trash(state: State<'_, AppState>) -> Result<(), String> {
                                 .and_then(|v| v.as_str().map(String::from))
                         })
                         .unwrap_or(rel_path.clone());
-                    let _ = db::delete_note_by_path(&conn, &rel_path);
-                    let _ = db::delete_note_by_path(&conn, &original_path);
+                    let note_id = db::find_note_id_by_path(&conn, &original_path)
+                        .ok()
+                        .flatten()
+                        .or_else(|| db::find_note_id_by_path(&conn, &rel_path).ok().flatten());
+                    if let Some(id) = note_id {
+                        let _ = db::permanently_delete_note(&conn, &id);
+                    }
                 }
             }
         }
@@ -1515,8 +1531,13 @@ async fn delete_trashed_note(
                     .and_then(|v| v.as_str().map(String::from))
             })
             .unwrap_or(rel_path.clone());
-        let _ = db::delete_note_by_path(&conn, &rel_path);
-        let _ = db::delete_note_by_path(&conn, &original_path);
+        let note_id = db::find_note_id_by_path(&conn, &original_path)
+            .ok()
+            .flatten()
+            .or_else(|| db::find_note_id_by_path(&conn, &rel_path).ok().flatten());
+        if let Some(id) = note_id {
+            let _ = db::permanently_delete_note(&conn, &id);
+        }
         std::fs::remove_file(&file_path).map_err(|e| e.to_string())?;
     }
     search::invalidate_cache();
@@ -2400,7 +2421,7 @@ async fn restore_note_from_snapshot(
     state: State<'_, AppState>,
     id: &str,
     path: &str,
-) -> Result<(), String> {
+) -> Result<CampaignNote, String> {
     let vault_path = state.vault_path.lock().await.clone();
     let snapshots_root = snapshots::snapshots_root_for(&state.campaigns_root);
     snapshots::restore_note_from_snapshot_impl(&vault_path, &snapshots_root, id, path)?;
@@ -2411,6 +2432,9 @@ async fn restore_note_from_snapshot(
     if let Ok((title, content, frontmatter)) = watcher::parse_markdown_file(&restored_path) {
         let conn_guard = state.conn.lock().await;
         let conn = conn_guard.lock().map_err(|e| e.to_string())?;
+        // Snapshot restores overwrite the file at `path` and should be treated
+        // as a fresh revision. We intentionally do NOT preserve the previous
+        // note id so the restored state becomes a new history lineage.
         let note_id = db::upsert_note(&conn, path, &title, &content, &frontmatter, None)
             .map_err(|e| e.to_string())?;
         let frontmatter_for_rev = frontmatter.clone();
@@ -2429,9 +2453,16 @@ async fn restore_note_from_snapshot(
             let _ = db::clear_note_chunks(&conn, &note_id);
         }
         search::invalidate_cache();
+        return Ok(CampaignNote {
+            id: note_id,
+            title,
+            path: path.to_string(),
+            frontmatter: frontmatter_for_rev,
+            content,
+        });
     }
 
-    Ok(())
+    Err("Failed to parse restored note".to_string())
 }
 
 /// Lists the markdown notes currently held in the `_liminal/Captures/` holding
@@ -4378,6 +4409,7 @@ pub fn export_bindings_to(path: impl AsRef<std::path::Path>) {
         .typ::<ProvenanceType>()
         .typ::<WorldTheme>()
         .typ::<NoteRevision>()
+        .typ::<NoteRevisionMeta>()
         .typ::<WorldManifest>()
         .typ::<WorldInfo>()
         .dangerously_cast_bigints_to_number()
