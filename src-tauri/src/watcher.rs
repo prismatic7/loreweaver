@@ -154,6 +154,10 @@ fn parse_canvas_file(path: &Path) -> Result<(String, String, HashMap<String, Val
 /// 3. If AI vector indexing is permitted (`should_ai_index`), generates semantic embeddings via `crate::search::index_note_vectors`.
 /// 4. Compares disk files against SQLite records and purges DB rows for files removed from disk while offline.
 /// 5. Invalidates in-memory search caches.
+///
+/// Revision policy: initial directory sync is a bulk index, not an user edit.
+/// We intentionally do NOT record revisions here; the first in-app save or
+/// watcher event will establish the baseline revision history for each note.
 pub fn sync_entire_directory(vault_path: &Path, conn: &rusqlite::Connection) -> Result<(), String> {
     let mut disk_paths: HashSet<String> = HashSet::new();
 
@@ -384,7 +388,22 @@ fn process_file_event(
             Ok((title, content, frontmatter)) => {
                 match db::upsert_note(conn, &rel_path, &title, &content, &frontmatter, None) {
                     Ok(note_id) => {
+                        // Record a revision for externally edited notes so the
+                        // archaeology panel captures changes made outside the
+                        // in-app editor (e.g. an external text editor or sync).
                         if ext == "md" {
+                            let frontmatter_for_rev = frontmatter.clone();
+                            if let Err(e) = db::record_revision(
+                                conn,
+                                &note_id,
+                                &rel_path,
+                                &title,
+                                &content,
+                                &frontmatter_for_rev,
+                                "watch",
+                            ) {
+                                eprintln!("Failed to record note revision: {:?}", e);
+                            }
                             if should_ai_index(path, &frontmatter) {
                                 if let Err(e) =
                                     crate::search::index_note_vectors(conn, &note_id, &content)

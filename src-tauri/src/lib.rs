@@ -405,6 +405,16 @@ async fn save_note(state: State<'_, AppState>, note: CampaignNote) -> Result<(),
             &note.frontmatter,
             Some(&note.id),
         );
+        let frontmatter: HashMap<String, serde_json::Value> = note.frontmatter.clone();
+        let _ = db::record_revision(
+            &conn,
+            &note.id,
+            &note.path,
+            &note.title,
+            &note.content,
+            &frontmatter,
+            "save",
+        );
     }
 
     // Fire the note_saved event so plugins can react (e.g. word-count tracking).
@@ -421,6 +431,109 @@ async fn save_note(state: State<'_, AppState>, note: CampaignNote) -> Result<(),
     );
 
     Ok(())
+}
+
+/// Lists the revision history for a note, newest first.
+#[tauri::command]
+async fn list_note_revisions(
+    state: State<'_, AppState>,
+    note_id: &str,
+) -> Result<Vec<NoteRevisionMeta>, String> {
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    db::list_note_revisions(&conn, note_id).map_err(|e| e.to_string())
+}
+
+/// Fetches a single revision by id.
+#[tauri::command]
+async fn get_note_revision(
+    state: State<'_, AppState>,
+    id: &str,
+) -> Result<Option<NoteRevision>, String> {
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    db::get_note_revision(&conn, id).map_err(|e| e.to_string())
+}
+
+/// Restores a note to a previous revision. The write goes through
+/// `validate_safe_path` so it cannot escape the vault boundary.
+#[tauri::command]
+async fn restore_note_revision(
+    state: State<'_, AppState>,
+    id: &str,
+) -> Result<CampaignNote, String> {
+    let vault_path = state.vault_path.lock().await;
+    let conn_arc = state.conn.lock().await;
+    let conn = conn_arc.lock().map_err(|e| e.to_string())?;
+    restore_note_revision_impl(&vault_path, &conn, id)
+}
+
+fn restore_note_revision_impl(
+    vault_path: &str,
+    conn: &rusqlite::Connection,
+    revision_id: &str,
+) -> Result<CampaignNote, String> {
+    let revision = db::get_note_revision(conn, revision_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Revision not found")?;
+
+    // Revisions are stored against the note's current path; after a rename the
+    // stored path may differ from the path in the notes table. Resolve the
+    // current path so restoring never recreates a stale location.
+    let current_path = db::find_note_id_by_path(conn, &revision.path)
+        .ok()
+        .flatten()
+        .and_then(|note_id| {
+            conn.query_row(
+                "SELECT path FROM notes WHERE id = ?1 LIMIT 1;",
+                params![note_id],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+        })
+        .unwrap_or_else(|| revision.path.clone());
+
+    let file_path = validate_safe_path(vault_path, &current_path)?;
+
+    let frontmatter: HashMap<String, serde_json::Value> =
+        serde_json::from_str(&revision.frontmatter_json).unwrap_or_default();
+
+    write_note_to_disk(&file_path, &revision.content, &frontmatter)?;
+
+    let note_id = db::upsert_note(
+        conn,
+        &current_path,
+        &revision.title,
+        &revision.content,
+        &frontmatter,
+        Some(&revision.note_id),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let _ = db::record_revision(
+        conn,
+        &note_id,
+        &current_path,
+        &revision.title,
+        &revision.content,
+        &frontmatter,
+        "restore",
+    );
+
+    if watcher::should_ai_index(&file_path, &frontmatter) {
+        let _ = search::index_note_vectors(conn, &note_id, &revision.content);
+    } else {
+        let _ = db::clear_note_chunks(conn, &note_id);
+    }
+    search::invalidate_cache();
+
+    Ok(CampaignNote {
+        id: note_id,
+        title: revision.title,
+        path: current_path,
+        frontmatter,
+        content: revision.content,
+    })
 }
 
 /// Sanitizes an asset filename so it is a single, non-hidden, non-empty file name.
@@ -572,6 +685,15 @@ async fn resolve_wiki_link(
         None,
     )
     .map_err(|e| e.to_string())?;
+    let _ = db::record_revision(
+        &conn,
+        &note_id,
+        &rel_path,
+        clean_title,
+        &initial_content,
+        &frontmatter,
+        "wiki-create",
+    );
     drop(conn);
 
     Ok(CampaignNote {
@@ -647,9 +769,9 @@ fn trash_note_impl(
     // Remove original file
     std::fs::remove_file(&file_path).map_err(|e| e.to_string())?;
 
-    // Also remove from SQLite DB directly
-    let _ = db::delete_note_by_path(conn, note_path);
-    let _ = db::delete_note_by_path(conn, clean_path);
+    // Soft-delete from the DB so revision history can be re-parented on restore.
+    let _ = db::soft_delete_note_by_path(conn, note_path);
+    let _ = db::soft_delete_note_by_path(conn, clean_path);
     search::invalidate_cache();
 
     // Return the relative trash path so the caller (and the frontend undo store)
@@ -722,7 +844,7 @@ fn trash_folder_impl(
 
         if write_note_to_disk(&trash_file_path, &content, &frontmatter).is_ok() {
             let _ = std::fs::remove_file(&file_path);
-            let _ = db::delete_note_by_path(conn, &rel_path);
+            let _ = db::soft_delete_note_by_path(conn, &rel_path);
         }
     }
 
@@ -801,6 +923,18 @@ fn restore_note_impl(
     )
     .unwrap_or_default();
 
+    // Record a revision for the restored note so the restore point itself is
+    // recoverable through the archaeology panel.
+    let _ = db::record_revision(
+        conn,
+        &note_id,
+        &original_rel_path,
+        title,
+        &content,
+        &frontmatter,
+        "restore",
+    );
+
     if watcher::should_ai_index(&original_file_path, &frontmatter) {
         let _ = search::index_note_vectors(conn, &note_id, &content);
     } else {
@@ -861,8 +995,9 @@ fn rename_note_impl(
         .map(|n| n.id.clone())
         .unwrap_or_else(|| format!("note-{}", uuid::Uuid::new_v4()));
 
-    let _ = db::delete_note_by_path(conn, old_path);
+    // Preserve revision history by updating the existing note row in place.
     let frontmatter_map = frontmatter;
+    let _ = db::update_note_path(conn, &existing_id, new_path);
 
     let _ = db::upsert_note(
         conn,
@@ -871,6 +1006,18 @@ fn rename_note_impl(
         &content,
         &frontmatter_map,
         Some(&existing_id),
+    );
+
+    // Renames preserve the existing note id and may change content when the
+    // underlying file is re-parsed. Record a revision for the new location.
+    let _ = db::record_revision(
+        conn,
+        &existing_id,
+        new_path,
+        &title,
+        &content,
+        &frontmatter_map,
+        "rename",
     );
 
     search::invalidate_cache();
@@ -984,6 +1131,7 @@ fn tag_note_impl(
         .unwrap_or_else(|| format!("note-{}", uuid::Uuid::new_v4()));
     db::upsert_note(conn, clean_path, &title, &content, &frontmatter, Some(&id))
         .map_err(|e| format!("file updated but index update failed: {}", e))?;
+    let _ = db::record_revision(conn, &id, clean_path, &title, &content, &frontmatter, "tag");
 
     Ok(CampaignNote {
         id,
@@ -1237,7 +1385,7 @@ async fn rename_folder(
     for note in notes {
         if note.path.starts_with(&old_prefix) {
             let updated_path = format!("{}{}", new_prefix, &note.path[old_prefix.len()..]);
-            let _ = db::delete_note_by_path(&conn, &note.path);
+            let _ = db::update_note_path(&conn, &note.id, &updated_path);
             let _ = db::upsert_note(
                 &conn,
                 &updated_path,
@@ -1254,6 +1402,11 @@ async fn rename_folder(
 }
 
 /// Imports an external file into a vault folder.
+///
+/// Revision policy: this is a file-system import of raw bytes. We do not
+/// record a revision here because the imported file has no prior content in
+/// this vault to compare against; the watcher will sync it normally and the
+/// next save/edit will record a baseline revision.
 #[tauri::command]
 async fn import_file_to_vault(
     state: State<'_, AppState>,
@@ -1361,8 +1514,13 @@ async fn empty_trash(state: State<'_, AppState>) -> Result<(), String> {
                                 .and_then(|v| v.as_str().map(String::from))
                         })
                         .unwrap_or(rel_path.clone());
-                    let _ = db::delete_note_by_path(&conn, &rel_path);
-                    let _ = db::delete_note_by_path(&conn, &original_path);
+                    let note_id = db::find_note_id_by_path(&conn, &original_path)
+                        .ok()
+                        .flatten()
+                        .or_else(|| db::find_note_id_by_path(&conn, &rel_path).ok().flatten());
+                    if let Some(id) = note_id {
+                        let _ = db::permanently_delete_note(&conn, &id);
+                    }
                 }
             }
         }
@@ -1396,8 +1554,13 @@ async fn delete_trashed_note(
                     .and_then(|v| v.as_str().map(String::from))
             })
             .unwrap_or(rel_path.clone());
-        let _ = db::delete_note_by_path(&conn, &rel_path);
-        let _ = db::delete_note_by_path(&conn, &original_path);
+        let note_id = db::find_note_id_by_path(&conn, &original_path)
+            .ok()
+            .flatten()
+            .or_else(|| db::find_note_id_by_path(&conn, &rel_path).ok().flatten());
+        if let Some(id) = note_id {
+            let _ = db::permanently_delete_note(&conn, &id);
+        }
         std::fs::remove_file(&file_path).map_err(|e| e.to_string())?;
     }
     search::invalidate_cache();
@@ -1845,6 +2008,9 @@ async fn audit_continuity(state: State<'_, AppState>) -> Result<ContinuityReport
 /// Merges two entities: rewrites wikilinks from `drop_id` (and its aliases) to
 /// `keep_id`, folds `drop`'s names into `keep`'s aliases, and trashes the
 /// `drop` note (never deletes). Destructive — the frontend confirms first.
+///
+/// Revision policy: we record revisions for every rewritten note and for the
+/// updated keep note so the merge is recoverable via the archaeology panel.
 #[tauri::command]
 async fn merge_entities(
     state: State<'_, AppState>,
@@ -1866,13 +2032,23 @@ async fn merge_entities(
         };
         let file_path = validate_safe_path(&vault_path, &note.path)?;
         write_note_to_disk(&file_path, new_content, &note.frontmatter)?;
-        let _ = db::upsert_note(
+        db::upsert_note(
             &conn,
             &note.path,
             &note.title,
             new_content,
             &note.frontmatter,
             Some(&note.id),
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = db::record_revision(
+            &conn,
+            &note.id,
+            &note.path,
+            &note.title,
+            new_content,
+            &note.frontmatter,
+            "merge-rewrite",
         );
     }
 
@@ -1884,13 +2060,23 @@ async fn merge_entities(
             &plan.keep_note.content,
             &plan.keep_note.frontmatter,
         )?;
-        let _ = db::upsert_note(
+        db::upsert_note(
             &conn,
             &plan.keep_note.path,
             &plan.keep_note.title,
             &plan.keep_note.content,
             &plan.keep_note.frontmatter,
             Some(&plan.keep_note.id),
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = db::record_revision(
+            &conn,
+            &plan.keep_note.id,
+            &plan.keep_note.path,
+            &plan.keep_note.title,
+            &plan.keep_note.content,
+            &plan.keep_note.frontmatter,
+            "merge-update",
         );
     }
 
@@ -2044,6 +2230,15 @@ async fn capture_note(
     let conn = conn_guard.lock().map_err(|e| e.to_string())?;
     let note_id = db::upsert_note(&conn, &rel_path, clean_title, content, &frontmatter, None)
         .map_err(|e| e.to_string())?;
+    let _ = db::record_revision(
+        &conn,
+        &note_id,
+        &rel_path,
+        clean_title,
+        content,
+        &frontmatter,
+        "save",
+    );
     if watcher::should_ai_index(&full_path, &frontmatter) {
         let _ = search::index_note_vectors(&conn, &note_id, content);
     }
@@ -2272,10 +2467,48 @@ async fn restore_note_from_snapshot(
     state: State<'_, AppState>,
     id: &str,
     path: &str,
-) -> Result<(), String> {
+) -> Result<CampaignNote, String> {
     let vault_path = state.vault_path.lock().await.clone();
     let snapshots_root = snapshots::snapshots_root_for(&state.campaigns_root);
-    snapshots::restore_note_from_snapshot_impl(&vault_path, &snapshots_root, id, path)
+    snapshots::restore_note_from_snapshot_impl(&vault_path, &snapshots_root, id, path)?;
+
+    // After restoring, re-index the file and record a revision so the
+    // archaeology panel treats snapshot restores as first-class history points.
+    let restored_path = validate_safe_path(&vault_path, path)?;
+    if let Ok((title, content, frontmatter)) = watcher::parse_markdown_file(&restored_path) {
+        let conn_guard = state.conn.lock().await;
+        let conn = conn_guard.lock().map_err(|e| e.to_string())?;
+        // Snapshot restores overwrite the file at `path` and should be treated
+        // as a fresh revision. We intentionally do NOT preserve the previous
+        // note id so the restored state becomes a new history lineage.
+        let note_id = db::upsert_note(&conn, path, &title, &content, &frontmatter, None)
+            .map_err(|e| e.to_string())?;
+        let frontmatter_for_rev = frontmatter.clone();
+        let _ = db::record_revision(
+            &conn,
+            &note_id,
+            path,
+            &title,
+            &content,
+            &frontmatter_for_rev,
+            "restore",
+        );
+        if watcher::should_ai_index(&restored_path, &frontmatter) {
+            let _ = search::index_note_vectors(&conn, &note_id, &content);
+        } else {
+            let _ = db::clear_note_chunks(&conn, &note_id);
+        }
+        search::invalidate_cache();
+        return Ok(CampaignNote {
+            id: note_id,
+            title,
+            path: path.to_string(),
+            frontmatter: frontmatter_for_rev,
+            content,
+        });
+    }
+
+    Err("Failed to parse restored note".to_string())
 }
 
 /// Lists the markdown notes currently held in the `_liminal/Captures/` holding
@@ -4192,6 +4425,9 @@ Lord Malakor is the ruler of the Shadow Keep, a forbidding fortress built into t
             list_liminal_notes,
             claim_liminal_note,
             make_world_from_liminal,
+            list_note_revisions,
+            get_note_revision,
+            restore_note_revision,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -4218,6 +4454,8 @@ pub fn export_bindings_to(path: impl AsRef<std::path::Path>) {
         .typ::<NoteType>()
         .typ::<ProvenanceType>()
         .typ::<WorldTheme>()
+        .typ::<NoteRevision>()
+        .typ::<NoteRevisionMeta>()
         .typ::<WorldManifest>()
         .typ::<WorldInfo>()
         .dangerously_cast_bigints_to_number()
@@ -4321,6 +4559,189 @@ mod tests {
 
             // Verify original file is back
             assert!(note_path.exists(), "Original file not restored");
+        });
+    }
+
+    #[test]
+    fn test_rename_note_preserves_revision_history() {
+        let temp_dir = std::env::temp_dir().join("loreweaver_test_rename_revisions");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let note_dir = temp_dir.join("Worldbuilding");
+        std::fs::create_dir_all(&note_dir).unwrap();
+
+        let note_path = note_dir.join("Eldoria.md");
+        let original_rel = "Worldbuilding/Eldoria.md";
+        std::fs::write(
+            &note_path,
+            "---\ntitle: Eldoria\n---\nAncient elven city.",
+        )
+        .unwrap();
+
+        let db_path = temp_dir.join("test.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        let conn = Arc::new(Mutex::new(db::init_db(&db_path_str).unwrap()));
+        let state = AppState {
+            db_path: TokioMutex::new(db_path_str),
+            vault_path: TokioMutex::new(temp_dir.to_string_lossy().to_string()),
+            plugins_path: TokioMutex::new(temp_dir.join("plugins").to_string_lossy().to_string()),
+            watcher: TokioMutex::new(None),
+            conn: TokioMutex::new(Arc::clone(&conn)),
+            campaigns_root: temp_dir.parent().unwrap().to_path_buf(),
+            shutdown: TokioMutex::new(Arc::new(AtomicBool::new(false))),
+            agent_runs: TokioMutex::new(HashMap::new()),
+            pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        tauri::async_runtime::block_on(async {
+            let vault_path = state.vault_path.lock().await;
+            let binding = state.conn.lock().await;
+            let conn_guard = binding.lock().map_err(|e| e.to_string()).unwrap();
+
+            // Seed the note and an initial revision.
+            let note_id = db::upsert_note(
+                &conn_guard,
+                original_rel,
+                "Eldoria",
+                "Ancient elven city.",
+                &HashMap::new(),
+                None,
+            )
+            .unwrap();
+            db::record_revision(
+                &conn_guard,
+                &note_id,
+                original_rel,
+                "Eldoria",
+                "Ancient elven city.",
+                &HashMap::new(),
+                "save",
+            )
+            .unwrap();
+
+            // Rename the note on disk and in the DB.
+            let new_path = "Worldbuilding/EldoriaRenamed.md";
+            let new_file = temp_dir.join(new_path);
+            let _ = rename_note_impl(&vault_path, &conn_guard, original_rel, new_path);
+
+            // Revisions should still exist under the same note id.
+            let revisions = db::list_note_revisions(&conn_guard, &note_id).unwrap();
+            assert_eq!(revisions.len(), 2, "rename should preserve existing revisions and add a rename revision");
+
+            // The new file should exist and the old one should be gone.
+            assert!(new_file.exists(), "renamed file should exist on disk");
+            assert!(!note_path.exists(), "original file should no longer exist");
+        });
+    }
+
+    #[test]
+    fn test_trash_restore_preserves_revision_history() {
+        let temp_dir = std::env::temp_dir().join("loreweaver_test_trash_restore_revisions");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let note_dir = temp_dir.join("Worldbuilding");
+        std::fs::create_dir_all(&note_dir).unwrap();
+
+        let note_path = note_dir.join("Eldoria.md");
+        let rel_path = "Worldbuilding/Eldoria.md";
+        std::fs::write(
+            &note_path,
+            "---\ntitle: Eldoria\n---\nAncient elven city.",
+        )
+        .unwrap();
+
+        let db_path = temp_dir.join("test.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        let conn = Arc::new(Mutex::new(db::init_db(&db_path_str).unwrap()));
+        let state = AppState {
+            db_path: TokioMutex::new(db_path_str),
+            vault_path: TokioMutex::new(temp_dir.to_string_lossy().to_string()),
+            plugins_path: TokioMutex::new(temp_dir.join("plugins").to_string_lossy().to_string()),
+            watcher: TokioMutex::new(None),
+            conn: TokioMutex::new(Arc::clone(&conn)),
+            campaigns_root: temp_dir.parent().unwrap().to_path_buf(),
+            shutdown: TokioMutex::new(Arc::new(AtomicBool::new(false))),
+            agent_runs: TokioMutex::new(HashMap::new()),
+            pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        tauri::async_runtime::block_on(async {
+            let vault_path = state.vault_path.lock().await;
+            let binding = state.conn.lock().await;
+            let conn_guard = binding.lock().map_err(|e| e.to_string()).unwrap();
+
+            let note_id = db::upsert_note(&conn_guard, rel_path, "Eldoria", "Ancient elven city.", &HashMap::new(), None).unwrap();
+            db::record_revision(&conn_guard, &note_id, rel_path, "Eldoria", "Ancient elven city.", &HashMap::new(), "save").unwrap();
+
+            // Trash and then restore the note.
+            trash_note_impl(&vault_path, &conn_guard, rel_path).expect("trash note");
+            let trashed = load_trash_notes_impl(&vault_path).unwrap();
+            assert_eq!(trashed.len(), 1);
+            restore_note_impl(&vault_path, &conn_guard, &trashed[0].path).expect("restore note");
+
+            // History should still exist after restore.
+            let revisions = db::list_note_revisions(&conn_guard, &note_id).unwrap();
+            assert!(!revisions.is_empty(), "revision history should survive trash and restore");
+            assert!(note_path.exists(), "original note file should be restored");
+        });
+    }
+
+    #[test]
+    fn test_restore_note_revision_writes_to_current_path_after_rename() {
+        let temp_dir = std::env::temp_dir().join("loreweaver_test_restore_after_rename");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let note_dir = temp_dir.join("Worldbuilding");
+        std::fs::create_dir_all(&note_dir).unwrap();
+
+        let original_path = "Worldbuilding/Eldoria.md";
+        let renamed_path = "Worldbuilding/EldoriaRenamed.md";
+        let note_path = note_dir.join("Eldoria.md");
+        std::fs::write(
+            &note_path,
+            "---\ntitle: Eldoria\n---\nAncient elven city.",
+        )
+        .unwrap();
+
+        let db_path = temp_dir.join("test.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+        let conn = Arc::new(Mutex::new(db::init_db(&db_path_str).unwrap()));
+        let state = AppState {
+            db_path: TokioMutex::new(db_path_str),
+            vault_path: TokioMutex::new(temp_dir.to_string_lossy().to_string()),
+            plugins_path: TokioMutex::new(temp_dir.join("plugins").to_string_lossy().to_string()),
+            watcher: TokioMutex::new(None),
+            conn: TokioMutex::new(Arc::clone(&conn)),
+            campaigns_root: temp_dir.parent().unwrap().to_path_buf(),
+            shutdown: TokioMutex::new(Arc::new(AtomicBool::new(false))),
+            agent_runs: TokioMutex::new(HashMap::new()),
+            pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        tauri::async_runtime::block_on(async {
+            let vault_path = state.vault_path.lock().await;
+            let binding = state.conn.lock().await;
+            let conn_guard = binding.lock().map_err(|e| e.to_string()).unwrap();
+
+            let note_id = db::upsert_note(&conn_guard, original_path, "Eldoria", "Ancient elven city.", &HashMap::new(), None).unwrap();
+            db::record_revision(&conn_guard, &note_id, original_path, "Eldoria", "original content", &HashMap::new(), "save").unwrap();
+            let revision_id = db::list_note_revisions(&conn_guard, &note_id).unwrap()[0].id.clone();
+
+            // Rename the note to a new path.
+            let _ = rename_note_impl(&vault_path, &conn_guard, original_path, renamed_path);
+            let renamed_file = temp_dir.join(renamed_path);
+            assert!(renamed_file.exists(), "renamed file should exist");
+
+            // Restore the old revision: it must write to the current (renamed) path.
+            restore_note_revision_impl(&vault_path, &conn_guard, &revision_id).expect("restore revision");
+
+            assert!(renamed_file.exists(), "current (renamed) file should still exist after restore");
+            assert!(!temp_dir.join(original_path).exists(), "old path should not be recreated");
+            let current_content = std::fs::read_to_string(&renamed_file).unwrap();
+            assert!(current_content.contains("original content"), "restored content should be written to current path");
         });
     }
 
