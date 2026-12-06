@@ -261,6 +261,118 @@ describe("EntityGraphView", () => {
     });
   });
 
+  it("renders typed relationships with meaning labels, strength-based width, and dashed former edges", () => {
+    const notes = [
+      makeNote({
+        id: "n1",
+        title: "Titus Crow",
+        frontmatter: {
+          type: "npc",
+          relations: [
+            {
+              target: "Vex",
+              meaning: "rival",
+              strength: 4,
+              status: "current",
+              since: "1245-03-11",
+            },
+            { target: "The Harbour", meaning: "ally", strength: 1, status: "former" },
+          ],
+        },
+      }),
+      makeNote({ id: "n2", title: "Vex", frontmatter: { type: "npc" } }),
+      makeNote({ id: "n3", title: "The Harbour", frontmatter: { type: "location" } }),
+    ];
+    const { container } = render(<EntityGraphView notes={notes} onOpenNote={vi.fn()} />);
+    const canvas = container.querySelector('[data-od-id="entity-graph-canvas"]')!;
+    Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 600 });
+
+    const lines = Array.from(canvas.querySelectorAll("svg line"));
+    // One typed relation per target = 2 lines (plus no source edges here)
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+
+    // Find the rival edge and the former ally edge by their labels
+    const labels = Array.from(canvas.querySelectorAll("svg text")).map((t) => t.textContent);
+    expect(labels).toContain("rival");
+    expect(labels).toContain("ally");
+
+    // The rival edge should be thicker than the ally edge
+    const rivalLine = lines.find((l) => {
+      const key = l.getAttribute("stroke-width");
+      return key && parseFloat(key) > 2.5;
+    });
+    const formerLine = lines.find((l) => l.getAttribute("stroke-dasharray"));
+    expect(rivalLine).toBeTruthy();
+    expect(formerLine).toBeTruthy();
+  });
+
+  it("opens the relation inspector when an edge is clicked", () => {
+    const notes = [
+      makeNote({
+        id: "n1",
+        title: "Titus Crow",
+        frontmatter: {
+          type: "npc",
+          relations: [
+            {
+              target: "Vex",
+              meaning: "rival",
+              strength: 4,
+              status: "current",
+              since: "1245-03-11",
+            },
+            "The Harbour",
+          ],
+        },
+      }),
+      makeNote({ id: "n2", title: "Vex", frontmatter: { type: "npc" } }),
+      makeNote({ id: "n3", title: "The Harbour", frontmatter: { type: "location" } }),
+    ];
+    const { container } = render(<EntityGraphView notes={notes} onOpenNote={vi.fn()} />);
+    const canvas = container.querySelector('[data-od-id="entity-graph-canvas"]')!;
+    Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 600 });
+
+    const rivalEdge = Array.from(canvas.querySelectorAll("svg g")).find((g) =>
+      g.querySelector("text")?.textContent === "rival",
+    );
+    expect(rivalEdge).toBeTruthy();
+    fireEvent.click(rivalEdge!);
+
+    const inspector = container.querySelector('[data-od-id="relation-inspector"]')!;
+    expect(inspector).toHaveTextContent("rival");
+    expect(inspector).toHaveTextContent("1245-03-11");
+    expect(inspector).toHaveTextContent("Titus Crow");
+    expect(inspector).toHaveTextContent("Vex");
+
+    // The legacy edge to The Harbour should be unlabelled in the inspector
+    // because the selected edge is the rival one; the legacy edge remains in
+    // the graph as an plain line.
+    expect(canvas.querySelectorAll("svg line").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not crash on malformed relations entries", () => {
+    const notes = [
+      makeNote({
+        id: "n1",
+        title: "Titus Crow",
+        frontmatter: {
+          type: "npc",
+          relations: [null, 42, { notarget: "oops" }, { target: "Vex", meaning: "rival" }],
+        },
+      }),
+      makeNote({ id: "n2", title: "Vex", frontmatter: { type: "npc" } }),
+    ];
+    const { container } = render(<EntityGraphView notes={notes} onOpenNote={vi.fn()} />);
+    const canvas = container.querySelector('[data-od-id="entity-graph-canvas"]')!;
+    Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 600 });
+
+    expect(screen.getByText(/2 nodes/)).toBeTruthy();
+    expect(canvas.querySelectorAll("svg circle").length).toBe(2);
+  });
+
   it("keeps the hovered node lit while dimming non-adjacent nodes", () => {
     // Regression: with no edges the adjacency set is empty, so hovering used
     // to dim EVERY node — including the hovered one itself.
