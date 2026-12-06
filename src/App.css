@@ -1617,3 +1617,119 @@
   border: 1px solid var(--danger);
   border-radius: 0;
 }
+
+/* ── Document Tabs & Navigation History ── */
+.document-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.document-tabs-history {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 8px;
+}
+
+.document-tabs-history-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.document-tabs-history-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.document-tabs-history-btn:hover:not(:disabled) {
+  background: var(--border);
+}
+
+.document-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.document-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.document-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  max-width: 200px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.document-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.document-tab.pinned {
+  border-left-width: 3px;
+  border-left-color: var(--accent);
+}
+
+.document-tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.document-tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.document-tab-pin,
+.document-tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.document-tab-pin:hover,
+.document-tab-close:hover {
+  opacity: 1;
+  background: var(--border);
+}
+
+.document-tab.active .document-tab-pin:hover,
+.document-tab.active .document-tab-close:hover {
+  background: rgba(255, 255, 255, 0.2);
+}

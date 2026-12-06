@@ -3,7 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOnClickOutside } from "usehooks-ts";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import "./App.css";
+import { DocumentTabs } from "./components/DocumentTabs";
+import { useDocumentTabs } from "./hooks/useDocumentTabs";
+import { useNavigationHistory } from "./hooks/useNavigationHistory";
+import { loadLastView, saveLastView } from "./utils/restoreLastView";
 
 import { DashboardView } from "./components/DashboardView";
 import { LiminalView } from "./components/LiminalView";
@@ -160,6 +165,8 @@ function App() {
   // unresolved full-text search shows nothing rather than everything: "no
   // filter" and "filter still resolving" must not look identical.
   const vaultNotes = savedSearches.active ? (savedSearches.results ?? []) : notes;
+  const documentTabs = useDocumentTabs(vaultPath, notes);
+  const navigationHistory = useNavigationHistory();
   const {
     rules,
     setRules,
@@ -269,28 +276,40 @@ function App() {
   // can still confirm to discard and leave without saving.
   const guardedSetActiveView = useCallback(
     (view: AppView) => {
-      if (hasUnsavedChanges) {
-        confirm("You have unsaved changes. Leave without saving?", () => {
-          setActiveView(view);
-        });
-      } else {
+      const doSet = () => {
         setActiveView(view);
+        navigationHistory.push({ view, noteId: selectedNoteId });
+        if (view !== "vault" && view !== "canvas") {
+          saveLastView(vaultPath, view, selectedNoteId);
+        }
+      };
+      if (hasUnsavedChanges) {
+        confirm("You have unsaved changes. Leave without saving?", doSet);
+      } else {
+        doSet();
       }
     },
-    [hasUnsavedChanges, confirm, setActiveView],
+    [hasUnsavedChanges, confirm, setActiveView, navigationHistory, selectedNoteId, vaultPath],
   );
 
   const guardedSetSelectedNoteId = useCallback(
     (id: string) => {
-      if (hasUnsavedChanges && id !== selectedNoteId) {
-        confirm("You have unsaved changes. Leave without saving?", () => {
-          setSelectedNoteId(id);
-        });
-      } else {
+      const doSet = () => {
         setSelectedNoteId(id);
+        const note = notes.find((n) => n.id === id);
+        if (note) {
+          documentTabs.openTab(note);
+          navigationHistory.push({ view: activeView, noteId: id });
+          saveLastView(vaultPath, activeView, id);
+        }
+      };
+      if (hasUnsavedChanges && id !== selectedNoteId) {
+        confirm("You have unsaved changes. Leave without saving?", doSet);
+      } else {
+        doSet();
       }
     },
-    [hasUnsavedChanges, selectedNoteId, confirm, setSelectedNoteId],
+    [hasUnsavedChanges, selectedNoteId, confirm, setSelectedNoteId, notes, documentTabs, activeView, navigationHistory, vaultPath],
   );
 
   // Unsaved-changes guard for the map builder. When the map is dirty and the
@@ -527,6 +546,28 @@ function App() {
       unlisten.then((f) => f());
     };
   }, [refreshVaultData, loadVaults, loadNotes, loadFolders]);
+
+  // Restore last view once the active vault and its notes are available.
+  const restoreAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (!vaultPath || notes.length === 0 || restoreAttemptedRef.current) return;
+    restoreAttemptedRef.current = true;
+    const last = loadLastView(vaultPath);
+    if (!last) return;
+    if (last.noteId) {
+      const note = notes.find((n) => n.id === last.noteId);
+      if (note) {
+        setSelectedNoteId(note.id);
+        documentTabs.openTab(note);
+        setActiveView(last.view === "canvas" ? "canvas" : "vault");
+      } else {
+        setActiveView(last.view);
+      }
+    } else {
+      setActiveView(last.view);
+    }
+  }, [vaultPath, notes, setSelectedNoteId, setActiveView, documentTabs]);
+
 
   const { initVaultChat } = agent;
 
@@ -985,6 +1026,63 @@ function App() {
     <>
     <AppShell
       activeView={activeView}
+      tabsSlot={
+        <div className="document-tabs-bar" data-od-id="document-tabs-bar">
+          <div className="document-tabs-history">
+            <button
+              type="button"
+              className="document-tabs-history-btn"
+              onClick={() => {
+                const entry = navigationHistory.back();
+                if (!entry) return;
+                if (entry.noteId) {
+                  setSelectedNoteId(entry.noteId);
+                  documentTabs.setActiveTabId(entry.noteId);
+                }
+                setActiveView(entry.view);
+              }}
+              disabled={!navigationHistory.canGoBack}
+              title="Back"
+              data-od-id="nav-history-back"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="document-tabs-history-btn"
+              onClick={() => {
+                const entry = navigationHistory.forward();
+                if (!entry) return;
+                if (entry.noteId) {
+                  setSelectedNoteId(entry.noteId);
+                  documentTabs.setActiveTabId(entry.noteId);
+                }
+                setActiveView(entry.view);
+              }}
+              disabled={!navigationHistory.canGoForward}
+              title="Forward"
+              data-od-id="nav-history-forward"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+          <DocumentTabs
+            tabs={documentTabs.tabs}
+            activeTabId={documentTabs.activeTabId}
+            onSelect={(id) => {
+              const note = notes.find((n) => n.id === id);
+              if (note) {
+                setSelectedNoteId(note.id);
+                documentTabs.setActiveTabId(note.id);
+                setActiveView("vault");
+                navigationHistory.push({ view: "vault", noteId: note.id });
+              }
+            }}
+            onClose={documentTabs.closeTab}
+            onTogglePin={documentTabs.togglePin}
+          />
+        </div>
+      }
       setActiveView={requestViewChange}
       theme={theme}
       setTheme={setTheme}
