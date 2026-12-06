@@ -20,13 +20,22 @@ export const DocumentTabs: React.FC<DocumentTabsProps> = ({
   if (tabs.length === 0) return null;
 
   return (
-    <div className="document-tabs" data-od-id="document-tabs">
+    <div className="document-tabs" data-od-id="document-tabs" role="tablist">
       {tabs.map((tab) => (
         <div
           key={tab.id}
+          role="tab"
+          aria-selected={activeTabId === tab.id}
+          tabIndex={0}
           className={`document-tab ${activeTabId === tab.id ? "active" : ""} ${tab.pinned ? "pinned" : ""}`}
           data-od-id={`document-tab-${tab.id}`}
           onClick={() => onSelect(tab.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onSelect(tab.id);
+            }
+          }}
           title={tab.title}
         >
           <span className="document-tab-title">{tab.title}</span>

@@ -444,7 +444,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
         )}
 
-        {tabsSlot}
+        {!hideChrome && tabsSlot}
         <div
           className="workspace-content"
           style={{ flex: 1, overflow: "hidden", display: "flex" }}

@@ -27,12 +27,15 @@ export function useDocumentTabs(
   const maxTabs = options.maxTabs ?? MAX_TABS_DEFAULT;
   const [tabs, setTabs] = useState<DocumentTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  const loadedRef = useRef(false);
+  // loadedVaultRef guards all side effects so they only run when both tabs
+  // and notes belong to the current vault. This prevents World A's tabs
+  // being written into World B's storage key during a vault switch.
+  const loadedVaultRef = useRef<string | null>(null);
 
   // Load persisted tabs when the vault changes.
   useEffect(() => {
+    loadedVaultRef.current = null;
     if (!vaultPath) {
-      loadedRef.current = false;
       setTabs([]);
       setActiveTabId(null);
       return;
@@ -56,12 +59,12 @@ export function useDocumentTabs(
       setTabs([]);
       setActiveTabId(null);
     }
-    loadedRef.current = true;
+    loadedVaultRef.current = vaultPath;
   }, [vaultPath]);
 
-  // Persist tabs whenever they change.
+  // Persist tabs whenever they change, but only for the currently loaded vault.
   useEffect(() => {
-    if (!vaultPath) return;
+    if (!vaultPath || loadedVaultRef.current !== vaultPath) return;
     localStorage.setItem(
       storageKey(vaultPath),
       JSON.stringify({ tabs, activeTabId }),
@@ -69,8 +72,10 @@ export function useDocumentTabs(
   }, [vaultPath, tabs, activeTabId]);
 
   // Prune tabs whose notes no longer exist in the vault, keeping active valid.
+  // Gated on loadedVaultRef so a late loadNotes() from a previous world does
+  // not wipe the current world's tabs.
   useEffect(() => {
-    if (!notes.length) return;
+    if (!notes.length || loadedVaultRef.current !== vaultPath) return;
     setTabs((prev: DocumentTab[]) => {
       const noteIds = new Set(notes.map((n) => n.id));
       const filtered = prev.filter((tab: DocumentTab) => noteIds.has(tab.id));
@@ -82,7 +87,7 @@ export function useDocumentTabs(
       const exists = notes.some((n) => n.id === current);
       return exists ? current : null;
     });
-  }, [notes]);
+  }, [notes, vaultPath]);
 
   const openTab = useCallback(
     (note: CampaignNote) => {
@@ -103,10 +108,11 @@ export function useDocumentTabs(
           { id: note.id, title: note.title, pinned: false, touchedAt: now },
         ];
         if (next.length > maxTabs) {
-          // Evict the least-recently-used unpinned tab.
+          // Evict the least-recently-used unpinned tab, but never evict the
+          // tab that is being opened.
           const lruIndex = next
             .map((t: DocumentTab, i: number) => ({ t, i }))
-            .filter(({ t }: { t: DocumentTab }) => !t.pinned)
+            .filter(({ t }: { t: DocumentTab }) => !t.pinned && t.id !== note.id)
             .sort(
               (
                 a: { t: DocumentTab; i: number },
@@ -126,6 +132,9 @@ export function useDocumentTabs(
 
   const closeTab = useCallback(
     (id: string) => {
+      const current = activeTabId;
+      const remaining = tabs.filter((t: DocumentTab) => t.id !== id);
+      const nextId = current === id ? remaining[0]?.id ?? null : current;
       setTabs((prev: DocumentTab[]) => {
         const idx = prev.findIndex((t: DocumentTab) => t.id === id);
         if (idx === -1) return prev;
@@ -133,12 +142,10 @@ export function useDocumentTabs(
         next.splice(idx, 1);
         return next;
       });
-      setActiveTabId((current: string | null) => {
-        if (current !== id) return current;
-        return tabs.find((t: DocumentTab) => t.id !== id)?.id ?? null;
-      });
+      setActiveTabId(nextId);
+      return nextId;
     },
-    [tabs],
+    [tabs, activeTabId],
   );
 
   const togglePin = useCallback((id: string) => {
@@ -171,6 +178,6 @@ export function useDocumentTabs(
     closeTab,
     togglePin,
     touchTab,
-    loaded: loadedRef.current,
+    loaded: loadedVaultRef.current === vaultPath,
   };
 }
