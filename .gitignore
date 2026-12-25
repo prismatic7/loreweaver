@@ -37,3 +37,6 @@ docs/superpowers/plans/HANDOFF.md
 
 # Serena agent tooling (local project state)
 .serena/
+
+# Nodeterm canvas state (local workspace layout)
+.nodeterm/
