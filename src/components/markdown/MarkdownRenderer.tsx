@@ -78,7 +78,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   const resolveAssetSrc = (target: string): string => {
     if (!vaultPath) return target;
     const activeNote = notes.find((n) => n.id === selectedNoteId);
-    let absolutePath = "";
+    let absolutePath: string;
 
     if (target.startsWith("_assets/") || target.includes("/_assets/")) {
       const cleanRel = target.replace(/^[./]+/, "");
