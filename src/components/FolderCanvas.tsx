@@ -1076,7 +1076,7 @@ export const FolderCanvas: React.FC<FolderCanvasProps> = ({
                 </button>
                 <button
                   className="btn btn-sm btn-primary"
-                  style={{ padding: "6px 12px", fontSize: "12px", background: "var(--accent)", color: "#fff", border: "none", borderRadius: 0, cursor: "pointer" }}
+                  style={{ padding: "6px 12px", fontSize: "12px", background: "var(--accent)", color: "var(--on-accent)", border: "none", borderRadius: 0, cursor: "pointer" }}
                   onClick={() => {
                     setEdges((prev) => prev.map((e) => (e.id === selectedEdgeId ? { ...e, label: editingEdgeLabel } : e)));
                     setSelectedEdgeId(null);

@@ -43,7 +43,7 @@ export const IconPickerModal: React.FC<IconPickerModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0, 0, 0, 0.65)",
+        background: "var(--overlay-strong)",
         zIndex: 10000,
         display: "flex",
         alignItems: "center",
@@ -179,7 +179,7 @@ export const IconPickerModal: React.FC<IconPickerModalProps> = ({
                   justifyContent: "center",
                   gap: "6px",
                   padding: "10px 4px",
-                  background: isSelected ? "var(--accent-subtle, rgba(200, 150, 60, 0.15))" : "var(--bg)",
+                  background: isSelected ? "var(--accent-subtle)" : "var(--bg)",
                   border: isSelected ? "1px solid var(--accent)" : "1px solid var(--border)",
                   cursor: "pointer",
                   color: isSelected ? "var(--accent)" : "var(--fg)",

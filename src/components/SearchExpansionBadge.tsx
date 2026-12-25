@@ -21,7 +21,7 @@ export const SearchExpansionBadge: React.FC<{ expanded: boolean }> = ({
         fontSize: "0.7rem",
         fontWeight: 600,
         borderRadius: 0,
-        background: "var(--accent-soft, rgba(120, 120, 255, 0.15))",
+        background: "var(--accent-subtle)",
         color: "var(--accent)",
         border: "1px solid var(--border)",
         whiteSpace: "nowrap",

@@ -96,7 +96,7 @@ export const SavedSearchesSection: React.FC<SavedSearchesSectionProps> = ({
               display: "flex",
               alignItems: "center",
               gap: "4px",
-              background: active ? "var(--surface-hover, rgba(255,255,255,0.05))" : "transparent",
+              background: active ? "var(--surface-hover)" : "transparent",
               boxShadow: active ? "inset 2px 0 0 var(--accent)" : "none",
               padding: "2px 2px",
             }}

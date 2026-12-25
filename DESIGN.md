@@ -147,6 +147,7 @@ Loreweaver is flat-by-default. Physical layering is suggested using flat border 
 The form language is geometric, flat, and sharp. 
 - **Sharp Corners**: All boxes, buttons, inputs, sidebars, and cards use `border-radius: 0px` (flat cuts).
 - **Crisp Divides**: All lines and boundaries are solid `1px` thickness.
+- **Functional Circles**: `50%` is reserved for circular indicators that are not boxes — status dots, timeline markers, and map handles. It is never used for buttons, cards, or fields.
 
 ## Components
 
@@ -173,6 +174,29 @@ The form language is geometric, flat, and sharp.
 
 ### Navigation
 - **Style**: Vertical list of text links inside sidebars. Font is body size (13px), left-aligned, with a subtle outline on hover. Active links highlight in Terracotta Rust with a medium font-weight.
+
+## Implementation Tokens
+
+All colour, shape, spacing, and motion values resolve from `src/index.css`. Components must consume these tokens rather than writing raw values; the audit script (`.audit-design.sh`) treats a raw colour literal or a non-zero radius as drift.
+
+### Derived state tokens
+- `--on-accent`: text and icons placed on an accent or danger fill. Never use raw `#fff`.
+- `--accent-subtle` / `--accent-soft`: tinted selection and drop-target fills (`color-mix` of the accent).
+- `--surface-hover`, `--bg-hover`, `--selection-bg`: interaction fills; derived from `--border` and the accent so world palettes restyle them automatically.
+- `--overlay`, `--overlay-strong`: modal and command-palette scrims. Scrims are the only place a translucent black is allowed.
+- `--code-bg`, `--code-header-bg`, `--code-border`, `--code-fg`, `--code-muted`: code blocks stay dark in both themes for legibility.
+- `--highlight-bg`, `--highlight-fg`: mark highlights derived from the registered `--warn` hue.
+- `--callout`: a per-callout semantic token set by the callout type (accent / success / warn / danger). Colour is paired with the title and icon; it is never the only signal.
+
+### Shape, space, and motion
+- `--radius: 0px` and `--radius-full: 50%` (functional circles only).
+- Spacing: `--space-xs` 4 → `--space-xxxl` 48, on the 4px scale.
+- Motion: `--dur-fast` 120ms, `--dur-base` 200ms, `--dur-slow` 300ms; `--ease` (ease-out) and `--ease-in`. Reduced-motion is honoured globally.
+- `--shadow-overlay`: `0 4px 12px` translucent black, applied only to floating, dismissible overlays. No surface at rest carries a shadow.
+- Layout: `--ribbon-width` 52px, `--sidebar-width` 240px, `--inspector-width` 340px, `--header-height` 48px.
+
+### World theming
+A world manifest overrides only the surface tokens (`--bg`, `--surface`, `--fg`, `--muted`, `--border`), the accent (`--accent`, `--accent-hover`), and optionally the display serif. Every derived token above recomputes from those overrides, so a world palette restyles the whole instrument without per-component changes.
 
 ## Do's and Don'ts
 

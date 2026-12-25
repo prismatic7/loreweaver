@@ -878,7 +878,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       activeConfigTab === tab.id
                         ? "1px solid var(--accent)"
                         : "1px solid var(--border)",
-                    color: activeConfigTab === tab.id ? "#fff" : "var(--fg)",
+                    color: activeConfigTab === tab.id ? "var(--on-accent)" : "var(--fg)",
                     cursor: "pointer",
                     fontWeight: 500,
                     fontSize: "11px",

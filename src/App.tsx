@@ -1654,7 +1654,7 @@ function App() {
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(0,0,0,0.6)",
+            background: "var(--overlay)",
             zIndex: 10000,
             display: "flex",
             alignItems: "center",
@@ -1716,7 +1716,7 @@ function App() {
                 style={{
                   background: "var(--accent)",
                   border: "none",
-                  color: "#fff",
+                  color: "var(--on-accent)",
                   padding: "6px 12px",
                   borderRadius: 0,
                   cursor: "pointer",

@@ -265,7 +265,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.35)",
+        background: "var(--overlay)",
         zIndex: 2000,
         display: "flex",
         justifyContent: "center",
@@ -341,7 +341,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 fontSize: 13,
                 textAlign: "left",
                 background:
-                  i === activeIndex ? "var(--surface-hover, var(--bg-hover, rgba(128,128,128,0.15)))" : "transparent",
+                  i === activeIndex ? "var(--surface-hover)" : "transparent",
                 border: "none",
                 borderBottom: "1px solid var(--border)",
                 color: "var(--fg)",

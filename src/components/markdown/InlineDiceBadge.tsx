@@ -60,7 +60,7 @@ export const InlineDiceBadge: React.FC<InlineDiceBadgeProps> = ({
         gap: "4px",
         padding: "1px 6px",
         margin: "0 2px",
-        background: outcome ? "var(--accent-subtle, rgba(200, 150, 60, 0.15))" : "var(--surface)",
+        background: outcome ? "var(--accent-subtle)" : "var(--surface)",
         border: outcome ? "1px solid var(--accent)" : "1px solid var(--border)",
         borderRadius: 0,
         fontSize: "0.85em",

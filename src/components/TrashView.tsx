@@ -72,7 +72,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
               onClick={handleEmptyTrash}
               style={{
                 background: "var(--danger)",
-                color: "#fff",
+                color: "var(--on-accent)",
                 border: "none",
                 padding: "6px 14px",
                 borderRadius: 0,

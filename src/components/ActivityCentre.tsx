@@ -62,7 +62,7 @@ export const ActivityCentre: React.FC<ActivityCentreProps> = ({
               minWidth: "14px",
               height: "14px",
               padding: "0 3px",
-              borderRadius: "7px",
+              borderRadius: "var(--radius)",
               background: "var(--accent)",
               color: "var(--bg)",
               fontSize: "9px",
@@ -90,7 +90,7 @@ export const ActivityCentre: React.FC<ActivityCentreProps> = ({
             overflowY: "auto",
             background: "var(--surface)",
             border: "1px solid var(--border)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+            boxShadow: "var(--shadow-overlay)",
             zIndex: 1500,
             fontSize: "11px",
           }}

@@ -475,7 +475,7 @@ export const VaultTree: React.FC<VaultTreeProps> = ({
                 paddingRight: "6px",
                 paddingLeft: `${Math.max(0, (node.depth - 1) * 12)}px`,
                 borderRadius: 0,
-                background: isDragTarget ? "var(--accent-subtle, rgba(200, 150, 60, 0.15))" : "transparent",
+                background: isDragTarget ? "var(--accent-subtle)" : "transparent",
                 outline: isDragTarget ? "1px dashed var(--accent)" : "none",
               }}
               data-od-id={`folder-header-${node.name}`}
@@ -667,9 +667,9 @@ export const VaultTree: React.FC<VaultTreeProps> = ({
           fontSize: "12px",
           color: isSelected || isMultiSelected ? "var(--fg)" : "var(--muted)",
           background: isSelected
-            ? "var(--surface-hover, rgba(255, 255, 255, 0.05))"
+            ? "var(--surface-hover)"
             : isMultiSelected
-              ? "var(--selection-bg, rgba(120, 160, 255, 0.14))"
+              ? "var(--selection-bg)"
               : "transparent",
           boxShadow: isMultiSelected && !isSelected ? "inset 2px 0 0 var(--accent)" : "none",
           border: "none",

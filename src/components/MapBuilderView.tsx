@@ -752,7 +752,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
             data-od-id="map-grid-toggle-btn"
             style={{
               background: showGrid ? "var(--accent)" : "var(--surface)",
-              color: showGrid ? "#fff" : "var(--fg)",
+              color: showGrid ? "var(--on-accent)" : "var(--fg)",
             }}
           >
             <Grid3x3 size={12} />
@@ -783,7 +783,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
             data-od-id="map-draw-btn"
             style={{
               background: mode === "draw" ? "var(--accent)" : "var(--surface)",
-              color: mode === "draw" ? "#fff" : "var(--fg)",
+              color: mode === "draw" ? "var(--on-accent)" : "var(--fg)",
             }}
           >
             <PenLine size={12} />
@@ -795,7 +795,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
             data-od-id="map-annotate-btn"
             style={{
               background: mode === "annotate" ? "var(--accent)" : "var(--surface)",
-              color: mode === "annotate" ? "#fff" : "var(--fg)",
+              color: mode === "annotate" ? "var(--on-accent)" : "var(--fg)",
             }}
           >
             <Type size={12} />
@@ -832,7 +832,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
             data-od-id="map-ruler-btn"
             style={{
               background: rulerMode ? "var(--accent)" : "var(--surface)",
-              color: rulerMode ? "#fff" : "var(--fg)",
+              color: rulerMode ? "var(--on-accent)" : "var(--fg)",
             }}
           >
             <Ruler size={12} /> Ruler
@@ -1184,7 +1184,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
-                          color: "#fff",
+                          color: "var(--on-accent)",
                         }}
                       >
                         {React.createElement(VAULT_ICONS[t.icon], {
@@ -1198,7 +1198,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
                       y="4"
                       fontSize="12"
                       textAnchor="middle"
-                      fill="#fff"
+                      fill="var(--on-accent)"
                       fontWeight="bold"
                     >
                       {t.label.charAt(0).toUpperCase()}
@@ -1424,7 +1424,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
               style={{
                 background: currentLine.length < 2 ? "transparent" : "var(--accent)",
                 border: "none",
-                color: currentLine.length < 2 ? "var(--muted)" : "#fff",
+                color: currentLine.length < 2 ? "var(--muted)" : "var(--on-accent)",
                 cursor: currentLine.length < 2 ? "default" : "pointer",
                 fontSize: "11px",
                 padding: "2px 6px",
@@ -1533,7 +1533,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
                   onClick={() => setTokenShape(shape)}
                   style={{
                     background: tokenShape === shape ? "var(--accent)" : "var(--surface)",
-                    color: tokenShape === shape ? "#fff" : "var(--fg)",
+                    color: tokenShape === shape ? "var(--on-accent)" : "var(--fg)",
                     display: "inline-flex",
                     alignItems: "center",
                     padding: "2px 6px",
@@ -1615,7 +1615,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
                   aria-pressed={tokenIcon === null}
                   style={{
                     background: tokenIcon === null ? "var(--accent)" : "var(--surface)",
-                    color: tokenIcon === null ? "#fff" : "var(--fg)",
+                    color: tokenIcon === null ? "var(--on-accent)" : "var(--fg)",
                     fontSize: "11px",
                     padding: "2px 6px",
                     height: 24,
@@ -1638,7 +1638,7 @@ export const MapBuilderView: React.FC<MapBuilderViewProps> = ({
                       aria-pressed={isSelected}
                       style={{
                         background: isSelected ? "var(--accent)" : "var(--surface)",
-                        color: isSelected ? "#fff" : "var(--fg)",
+                        color: isSelected ? "var(--on-accent)" : "var(--fg)",
                         display: "inline-flex",
                         alignItems: "center",
                         justifyContent: "center",

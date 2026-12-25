@@ -39,7 +39,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         zIndex: 10000,
         display: "flex",
         alignItems: "center",
@@ -92,7 +92,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             style={{
               background: "var(--danger)",
               border: "none",
-              color: "#fff",
+              color: "var(--on-accent)",
               padding: "6px 12px",
               borderRadius: 0,
               cursor: "pointer",
@@ -144,7 +144,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         zIndex: 10000,
         display: "flex",
         alignItems: "center",
@@ -215,7 +215,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
             style={{
               background: "var(--accent)",
               border: "none",
-              color: "#fff",
+              color: "var(--on-accent)",
               padding: "6px 12px",
               borderRadius: 0,
               cursor: "pointer",
@@ -257,7 +257,7 @@ export const AlertModal: React.FC<AlertModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         zIndex: 10000,
         display: "flex",
         alignItems: "center",
@@ -289,7 +289,7 @@ export const AlertModal: React.FC<AlertModalProps> = ({
             style={{
               background: "var(--accent)",
               border: "none",
-              color: "#fff",
+              color: "var(--on-accent)",
               padding: "6px 12px",
               borderRadius: 0,
               cursor: "pointer",
@@ -335,7 +335,7 @@ export const IngestModal: React.FC<IngestModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         zIndex: 10000,
         display: "flex",
         alignItems: "center",
@@ -545,7 +545,7 @@ export const NewRuleModal: React.FC<NewRuleModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -696,7 +696,7 @@ export const NewVaultModal: React.FC<NewVaultModalProps> = ({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.6)",
+        background: "var(--overlay)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",

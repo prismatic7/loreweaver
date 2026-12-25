@@ -159,8 +159,8 @@ export const RelationInspector: React.FC<RelationInspectorProps> = ({
                 key={`${r.sourceNote.id}-${r.target}-${idx}`}
                 style={{
                   padding: "8px",
-                  borderRadius: "4px",
-                  background: "var(--background)",
+                  borderRadius: "var(--radius)",
+                  background: "var(--bg)",
                   border: "1px solid var(--border)",
                 }}
               >

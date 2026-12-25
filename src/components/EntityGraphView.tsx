@@ -826,7 +826,7 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
                     fontSize="12"
                     fontFamily="var(--font-body)"
                     textAnchor="middle"
-                    fill="#fff"
+                    fill="var(--on-accent)"
                     fontWeight="bold"
                   >
                     {n.label.charAt(0).toUpperCase()}

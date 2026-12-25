@@ -1,10 +1,21 @@
 @import "katex/dist/katex.min.css";
 
+/*
+ * Loreweaver — The Tactile Ledger token layer.
+ *
+ * Every colour, shape, spacing and motion value used by the UI resolves from
+ * here. Per-world theming (useWorld) overrides the surface and accent tokens
+ * on <html>; the derived tokens below re-compute from those overrides, so a
+ * world palette restyles the whole instrument without touching components.
+ */
 :root {
+  /* Type */
   --font-display: 'Iowan Old Style', 'Charter', Georgia, serif;
   --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-heading: var(--font-body);
 
+  /* Colour — light (warm paper) */
   --bg: oklch(98% 0.004 95);
   --surface: oklch(100% 0.002 95);
   --fg: oklch(20% 0.018 70);
@@ -15,12 +26,69 @@
   --accent: oklch(52% 0.10 28);
   --accent-hover: oklch(45% 0.12 28);
   --success: oklch(55% 0.12 145);
-  --warn: oklch(65% 0.12 85);
+  --warn: oklch(62% 0.12 85);
   --danger: oklch(50% 0.14 25);
 
+  /* Per-world note types — defaults; useWorld overrides from world.json.
+     Keep in sync with DEFAULT_NOTE_TYPES in src/types.ts. */
+  --note-type-npc: oklch(60% 0.22 340);
+  --note-type-location: oklch(65% 0.2 260);
+  --note-type-faction: oklch(60% 0.15 80);
+  --note-type-item: oklch(70% 0.18 140);
+  --note-type-event: oklch(75% 0.15 320);
+
+  /* Solid accent fill for text placed on top. --accent stays the text and
+     indicator accent; in dark mode the two diverge so both stay readable. */
+  --accent-fill: var(--accent);
+  --accent-fill-hover: color-mix(in oklch, var(--accent-fill) 85%, black);
+
+  /* Derived states and surfaces — recompute from the tokens above */
+  --on-accent: oklch(100% 0 0);
+  --accent-subtle: color-mix(in oklch, var(--accent) 12%, transparent);
+  --accent-soft: var(--accent-subtle);
+  --selection-bg: color-mix(in oklch, var(--accent) 16%, transparent);
+  --surface-hover: var(--border);
+  --bg-hover: color-mix(in oklch, var(--bg) 88%, var(--fg) 12%);
+  --background: var(--bg); /* legacy alias — prefer --bg */
+  --ok: var(--success);    /* legacy alias — prefer --success */
+  --overlay: oklch(0% 0 0 / 0.62);
+  --overlay-strong: oklch(0% 0 0 / 0.72);
+
+  /* Code blocks stay dark in both themes so syntax colour is legible */
+  --code-bg: oklch(21% 0.008 250);
+  --code-header-bg: oklch(26% 0.01 250);
+  --code-border: oklch(34% 0.01 250);
+  --code-fg: oklch(88% 0.012 250);
+  --code-muted: oklch(72% 0.04 220);
+
+  /* Highlight — derived from the registered warn hue, never a raw hex */
+  --highlight-bg: color-mix(in oklch, var(--warn) 32%, var(--bg));
+  --highlight-fg: var(--fg);
+
+  /* Shape, space, depth, motion */
+  --radius: 0px;
+  --radius-full: 50%; /* functional circles only: dots, markers, handles */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+  --space-xxl: 32px;
+  --space-xxxl: 48px;
+  --focus-ring: var(--accent);
+  --shadow-overlay: 0 4px 12px oklch(0% 0 0 / 0.15);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 0.12s;
+  --dur-base: 0.2s;
+  --dur-slow: 0.3s;
+
+  /* Layout */
   --sidebar-width: 240px;
-  --inspector-width: 300px;
+  --inspector-width: 340px;
   --header-height: 48px;
+  --ribbon-width: 52px;
 
   /* UI type scale (0.9 / 1.0 / 1.15 / 1.3). Set at runtime from the
      `font_scale` setting; rem-based text scales with it. */
@@ -40,6 +108,26 @@
   --success: oklch(60% 0.12 145);
   --warn: oklch(70% 0.12 85);
   --danger: oklch(55% 0.14 25);
+  --accent-fill: oklch(55% 0.10 28);
+
+  --on-accent: oklch(100% 0 0);
+  --accent-subtle: color-mix(in oklch, var(--accent) 18%, transparent);
+  --selection-bg: color-mix(in oklch, var(--accent) 24%, transparent);
+  --surface-hover: var(--border);
+  --bg-hover: color-mix(in oklch, var(--bg) 84%, var(--fg) 16%);
+  --overlay: oklch(0% 0 0 / 0.72);
+  --overlay-strong: oklch(0% 0 0 / 0.8);
+
+  --code-bg: oklch(16% 0.008 250);
+  --code-header-bg: oklch(21% 0.01 250);
+  --code-border: oklch(30% 0.01 250);
+  --code-fg: oklch(90% 0.012 250);
+  --code-muted: oklch(74% 0.04 220);
+
+  --highlight-bg: color-mix(in oklch, var(--warn) 40%, var(--bg));
+  --highlight-fg: var(--fg);
+
+  --shadow-overlay: 0 4px 12px oklch(0% 0 0 / 0.5);
 }
 
 * {
@@ -63,12 +151,12 @@ body {
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 0; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius); }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
 ::selection {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 
 input, textarea, select {
@@ -76,8 +164,9 @@ input, textarea, select {
   color: var(--fg);
   background: var(--bg);
   border: 1px solid var(--border);
+  border-radius: var(--radius);
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: border-color var(--dur-fast) var(--ease);
 }
 
 input:focus, textarea:focus, select:focus {
@@ -93,7 +182,7 @@ button:focus-visible,
 [role="button"]:focus-visible,
 [tabindex]:not([tabindex="-1"]):focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -103,7 +192,7 @@ a:focus-visible {
   50% { opacity: 0.7; }
 }
 .connecting-pulse {
-  animation: connecting-pulse 800ms var(--ease, ease-in-out) infinite;
+  animation: connecting-pulse 800ms var(--ease) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

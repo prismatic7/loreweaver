@@ -25,7 +25,7 @@ export interface TimeMachineViewProps {
 }
 
 const CHANGE_COLOR: Record<string, string> = {
-  added: "var(--ok, var(--accent))",
+  added: "var(--success)",
   modified: "var(--warn)",
   removed: "var(--danger)",
 };
