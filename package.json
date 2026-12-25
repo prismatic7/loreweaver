@@ -11,7 +11,10 @@
     "test": "NODE_ENV=test vitest run",
     "coverage": "NODE_ENV=test vitest run --coverage",
     "lint": "eslint src --max-warnings 0",
-    "verify-docs": "node docs/verify.mjs"
+    "verify-docs": "node docs/verify.mjs",
+    "audit:design": "bash .audit-design.sh",
+    "audit:contrast": "node scripts/check-theme-contrast.mjs",
+    "audit": "npm run audit:design && npm run audit:contrast"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",

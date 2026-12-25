@@ -10,6 +10,7 @@ import {
   SourceEntry,
 } from "../types";
 import { Relation, parseRelations } from "../utils/relations";
+import { resolveNoteTypeColor } from "../utils/noteTypeColors";
 import RelationInspector, { SelectedEdge } from "./RelationInspector";
 
 /**
@@ -226,7 +227,7 @@ export const EntityGraphView: React.FC<EntityGraphViewProps> = ({
   const typeColors = useMemo(() => {
     const map: Record<string, string> = {};
     noteTypes.forEach((t) => {
-      map[t.id] = t.color;
+      map[t.id] = resolveNoteTypeColor(t.id, t.color);
     });
     return map;
   }, [noteTypes]);

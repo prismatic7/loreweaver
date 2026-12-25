@@ -8,6 +8,7 @@ import {
   WorldManifest,
   WorldTheme,
 } from "../types";
+import { noteTypeTokenName } from "../utils/noteTypeColors";
 
 /**
  * Named palette → CSS token overrides. Each palette maps to a small set of
@@ -120,10 +121,16 @@ export function useWorld(vaultPath: string) {
       apply("--font-display", SERIF_STACK);
     }
 
+    // Note types: expose each as a --note-type-<id> token so components resolve
+    // colours through the token layer instead of the manifest literals.
+    noteTypes.forEach((t) => {
+      apply(noteTypeTokenName(t.id), t.color);
+    });
+
     return () => {
       applied.forEach((name) => root.style.removeProperty(name));
     };
-  }, [theme]);
+  }, [theme, noteTypes]);
 
   return { manifest, noteTypes, provenanceTaxonomy, theme };
 }

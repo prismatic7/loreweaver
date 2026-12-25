@@ -80,6 +80,13 @@ describe("useWorld", () => {
     );
     // Serif applied
     expect(root.style.getPropertyValue("--font-display")).toContain("serif");
+    // Note types exposed as --note-type-* tokens
+    expect(root.style.getPropertyValue("--note-type-npc")).toBe(
+      "oklch(60% 0.22 340)",
+    );
+    expect(root.style.getPropertyValue("--note-type-clue")).toBe(
+      "oklch(55% 0.2 45)",
+    );
   });
 
   it("cleans up theme vars when manifest is missing", async () => {
@@ -95,6 +102,9 @@ describe("useWorld", () => {
     unmount();
     expect(
       document.documentElement.style.getPropertyValue("--accent"),
+    ).toBe("");
+    expect(
+      document.documentElement.style.getPropertyValue("--note-type-clue"),
     ).toBe("");
   });
 

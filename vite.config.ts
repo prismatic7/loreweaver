@@ -13,6 +13,14 @@ export default defineConfig(async () => ({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
+    // Ignore nested git worktrees (e.g. `.worktrees/<name>`) so a root-level
+    // run doesn't collect each test twice with a competing React instance.
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/.git/**",
+      "**/.worktrees/**",
+    ],
     // Pin NODE_ENV for test workers. If the host shell exports
     // NODE_ENV=production, react's production CJS build is loaded, which
     // does not export `act` — every RTL render then dies with
