@@ -1,31 +1,88 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- Warm Alabaster Ledger Background -->
-  <rect width="512" height="512" fill="#f9f8f5"/>
+  <defs>
+    <!-- Subtle warm Charcoal Inkwell background -->
+    <radialGradient id="bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#251f1a"/>
+      <stop offset="100%" stop-color="#191512"/>
+    </radialGradient>
 
-  <!-- Outer Editorial Border (Sharp Corners, 0px Radius) -->
-  <rect x="48" y="48" width="416" height="416" stroke="#1b150d" stroke-width="12" fill="none"/>
+    <!-- Gentle matte tonal gradients on the flat ribbons (no 3D twist, no gloss) -->
+    <linearGradient id="terracotta" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="452" y2="452">
+      <stop offset="0%" stop-color="#bf6754"/>
+      <stop offset="100%" stop-color="#a24f3e"/>
+    </linearGradient>
+    <linearGradient id="ivory" gradientUnits="userSpaceOnUse" x1="452" y1="60" x2="60" y2="452">
+      <stop offset="0%" stop-color="#f3ede3"/>
+      <stop offset="100%" stop-color="#dfd6c6"/>
+    </linearGradient>
 
-  <!-- Light Sepia Grid / Ledger Lines -->
-  <!-- Vertical Grid -->
-  <line x1="152" y1="48" x2="152" y2="464" stroke="#dfdeda" stroke-width="4"/>
-  <line x1="256" y1="48" x2="256" y2="464" stroke="#dfdeda" stroke-width="4"/>
-  <line x1="360" y1="48" x2="360" y2="464" stroke="#dfdeda" stroke-width="4"/>
-  <!-- Horizontal Grid -->
-  <line x1="48" y1="152" x2="464" y2="152" stroke="#dfdeda" stroke-width="4"/>
-  <line x1="48" y1="256" x2="464" y2="256" stroke="#dfdeda" stroke-width="4"/>
-  <line x1="48" y1="360" x2="464" y2="360" stroke="#dfdeda" stroke-width="4"/>
+    <!-- Directional cast shadow gradients tucked tightly under each crossing edge -->
+    <linearGradient id="shPos" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#140f0b" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#140f0b" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shNeg" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#140f0b" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#140f0b" stop-opacity="0"/>
+    </linearGradient>
 
-  <!-- Terracotta Rust Woven Occult Diamond / Gate -->
-  <path d="M 256 120 L 392 256 L 256 392 L 120 256 Z" stroke="#9a5048" stroke-width="16" fill="none" stroke-linejoin="miter"/>
+    <!-- Reusable stadium loop shape centered at (256, 256):
+         half-length b=118, half-width a=88 (total height 412, width 176), stroke-width 52 -->
+    <rect id="stadium" x="168" y="50" width="176" height="412" rx="88"/>
+  </defs>
 
-  <!-- Weaving Axis Threads (Obsidian Ink) -->
-  <!-- Weaving behind/under the diamond center, but crossing active areas -->
-  <line x1="256" y1="48" x2="256" y2="160" stroke="#1b150d" stroke-width="16" stroke-linecap="square"/>
-  <line x1="256" y1="352" x2="256" y2="464" stroke="#1b150d" stroke-width="16" stroke-linecap="square"/>
-  <line x1="48" y1="256" x2="160" y2="256" stroke="#1b150d" stroke-width="16" stroke-linecap="square"/>
-  <line x1="352" y1="256" x2="464" y2="256" stroke="#1b150d" stroke-width="16" stroke-linecap="square"/>
+  <!-- Full-bleed dark Charcoal Inkwell background -->
+  <rect width="512" height="512" fill="url(#bg)"/>
 
-  <!-- Central Compass / Gate Core (Terracotta Rust Circle & Obsidian Ink Eye) -->
-  <circle cx="256" cy="256" r="56" fill="#f9f8f5" stroke="#9a5048" stroke-width="12"/>
-  <rect x="236" y="236" width="40" height="40" fill="#1b150d" transform="rotate(45 256 256)"/>
+  <!-- Scale emblem (0.87) for ideal macOS/iOS/Android Dock breathing room -->
+  <g transform="translate(256 256) scale(0.87) translate(-256 -256)">
+    <!-- 1. Base Layer: Terracotta Loop A (diagonal top-left -> bottom-right) -->
+    <use href="#stadium" transform="rotate(-45 256 256)" stroke="url(#terracotta)" stroke-width="52" fill="none"/>
+
+    <!-- 2. Base Layer: Warm Ivory Loop B (diagonal top-right -> bottom-left) -->
+    <use href="#stadium" transform="rotate(45 256 256)" stroke="url(#ivory)" stroke-width="52" fill="none"/>
+
+    <!-- 3. Soft directional shadows on Terracotta (axis ↘ = rotate(+45)) where Ivory crosses OVER (Top & Bottom) -->
+    <g transform="translate(256 131.5) rotate(45)">
+      <rect x="26" y="-26" width="24" height="52" fill="url(#shPos)"/>
+      <rect x="-50" y="-26" width="24" height="52" fill="url(#shNeg)"/>
+    </g>
+    <g transform="translate(256 380.5) rotate(45)">
+      <rect x="26" y="-26" width="24" height="52" fill="url(#shPos)"/>
+      <rect x="-50" y="-26" width="24" height="52" fill="url(#shNeg)"/>
+    </g>
+
+    <!-- 4. Soft directional shadows on Ivory (axis ↗ = rotate(-45)) where Terracotta crosses OVER (Left & Right) -->
+    <g transform="translate(131.5 256) rotate(-45)">
+      <rect x="26" y="-26" width="24" height="52" fill="url(#shPos)"/>
+      <rect x="-50" y="-26" width="24" height="52" fill="url(#shNeg)"/>
+    </g>
+    <g transform="translate(380.5 256) rotate(-45)">
+      <rect x="26" y="-26" width="24" height="52" fill="url(#shPos)"/>
+      <rect x="-50" y="-26" width="24" height="52" fill="url(#shNeg)"/>
+    </g>
+
+    <!-- 5. Clean OVER bands covering exact crossing width (±26px along ribbon = ±18.4px in x/y,
+            extended slightly to ±30px = ±21.2px so zero seam shows on either side) -->
+    <!-- Top & Bottom: Ivory (B, +45° axis) passes OVER Terracotta -->
+    <line x1="277.2" y1="110.3" x2="234.8" y2="152.7" stroke="url(#ivory)" stroke-width="52" stroke-linecap="butt"/>
+    <line x1="277.2" y1="359.3" x2="234.8" y2="401.7" stroke="url(#ivory)" stroke-width="52" stroke-linecap="butt"/>
+    <!-- Left & Right: Terracotta (A, -45° axis) passes OVER Ivory -->
+    <line x1="110.3" y1="234.8" x2="152.7" y2="277.2" stroke="url(#terracotta)" stroke-width="52" stroke-linecap="butt"/>
+    <line x1="359.3" y1="234.8" x2="401.7" y2="277.2" stroke="url(#terracotta)" stroke-width="52" stroke-linecap="butt"/>
+
+    <!-- 6. Crisp Flat Two-Tone Four-Point Compass Star (center 256, 256 — no glow/bloom) -->
+    <g transform="translate(256, 256)">
+      <path d="M0 -52 L14.5 -14.5 L52 0 L14.5 14.5 L0 52 L-14.5 14.5 L-52 0 L-14.5 -14.5 Z" fill="#0d0907" opacity="0.34" transform="translate(0, 3)"/>
+      <path d="M0 0 L0 -50 L-14 -14 Z" fill="#f7f2e8"/>
+      <path d="M0 0 L0 -50 L14 -14 Z" fill="#e5dac8"/>
+      <path d="M0 0 L50 0 L14 -14 Z" fill="#f3ede2"/>
+      <path d="M0 0 L50 0 L14 14 Z" fill="#d3c4ae"/>
+      <path d="M0 0 L0 50 L14 14 Z" fill="#c77b67"/>
+      <path d="M0 0 L0 50 L-14 14 Z" fill="#d6c8b3"/>
+      <path d="M0 0 L-50 0 L-14 14 Z" fill="#cbbba4"/>
+      <path d="M0 0 L-50 0 L-14 -14 Z" fill="#efe8dc"/>
+      <path d="M0 -10.5 L10.5 0 L0 10.5 L-10.5 0 Z" fill="#b85d4a"/>
+    </g>
+  </g>
 </svg>
